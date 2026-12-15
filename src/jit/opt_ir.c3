@@ -285,7 +285,8 @@ enum OptOp : char {
     GENERIC,
     // The call at pc of key (its CompiledFunction), CHECK_CALLEE before it: the window stored as a
     // GENERIC's, the callee entered through its register label (OptCg.emit_call_reg), its result
-    // stored to the window. A null key is a polymorphic call, of the function the callee holds. The
+    // stored to home unless the next CHECK_I32 takes it directly.
+    // A null key is a polymorphic call, of the function the callee holds. The
     // caller's registers survive the call; it exits at the call when the callee has no call entry
     // (DECLINED) or declines (DEEP). Made from an inlined body, it runs from lazy records of the
     // bodies' frames, which it pushes before the call and pops after (OptCg.push_records).
@@ -324,6 +325,9 @@ enum OptOp : char {
 // constant of a strict test against undefined, null or a boolean (window_const_bits), or 0.
 const char WINDOW_KIND_MASK = 7;
 const char WINDOW_CONST_SHIFT = 3;
+
+// CHECK_I32 cc: a deferred CALL_REG result, distinct from entry checks (1).
+const char CHECK_RETURN_I32 = 2;
 
 // LOAD_ELEM and STORE_ELEM cc: an earlier access proved the receiver an array (OptBuild.elem_fact),
 // so no class is tested.

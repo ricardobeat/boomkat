@@ -27,3 +27,15 @@ function climb(n) { return n >= 0 ? n : 1 + climb(n + 1); }
 var steps = 0;
 for (var j = 0; j < 4000; j++) steps += climb(-32);
 print(steps, climb(-1000), climb(-12.5));
+
+// An overflow after a deferred return must restore the result without
+// replaying any calls. A later boxed return resumes at the same addition.
+var visits = 0;
+function countUp(n, x) {
+    visits++;
+    if (n === 0) return x;
+    return countUp(n - 1, x) + 1;
+}
+var t2 = 0;
+for (var j = 0; j < 6000; j++) t2 += countUp(12, 1);
+print(t2, visits, countUp(12, 2147483640), visits, countUp(12, 0.5), visits, countUp(12, "a"), visits);

@@ -804,7 +804,7 @@ fn void OptCg.emit_check_int(&self, uint i, OptNode* n) {
     self.a.load(R0, (uint)n.imm);
     self.int32_from_r0((uint)n.imm);
     // An entry check (cc 1, OptBuild.entry_checks) leaves the parameters to the window when it fails.
-    self.exit_calls(i, n.cc != 0 ? OptExit.PARAM : OptExit.NOT_INT32);
+    self.exit_calls(i, n.cc == 1 ? OptExit.PARAM : OptExit.NOT_INT32);
     if (n.reg >= 0) sljit_emit_op1(c, SLJIT_MOV, n.reg, 0, R0, 0);
 }
 
@@ -3743,8 +3743,7 @@ fn uint OptCg.emit_test(&self, uint i, OptNode* n, void** jumps) {
     return count;
 }
 
-// A register caller always gets the boxed result in R1 for its frame. For
-// an integer result it can also consume R3 directly at the next CHECK_I32.
+// R1 holds a raw signed integer for this status, a boxed value otherwise.
 const long REG_RETURN_I32 = -2;
 
 fn void OptCg.try_int_return(&self, OptNode* n) {
@@ -3767,9 +3766,7 @@ fn void OptCg.try_int_return(&self, OptNode* n) {
         a.mov(R0, 0, SLJIT_MEM | a.la, k.act_flags, SLJIT_MOV_U32);
         sljit_emit_op2(c, SLJIT_AND, R0, 0, R0, 0, SLJIT_IMM, ~lean & 0xFFFFFFFF);
         normal.add(sljit_emit_cmp(c, SLJIT_NOT_EQUAL, R0, 0, SLJIT_IMM, vm::ACT_FLAG_JIT_CALLED));
-        a.mov(R3, 0, value.reg, 0);
-        sljit_emit_op2(c, SLJIT_AND, R1, 0, R3, 0, SLJIT_IMM, PAYLOAD_SPAN - 1);
-        sljit_emit_op2(c, SLJIT_OR, R1, 0, R1, 0, k_int_op(), k_int_w());
+        a.mov(R1, 0, value.reg, 0);
         void* stale = sljit_emit_cmp(c, SLJIT_NOT_EQUAL, SLJIT_MEM | a.ds, a.lay.ds_act, a.la, 0);
         a.mov(SLJIT_MEM | a.ds, a.lay.ds_act, SLJIT_IMM, 0);
         sljit_set_label(stale, sljit_emit_label(c));
@@ -3899,9 +3896,17 @@ fn void OptCg.emit_call_reg(&self, uint i, OptNode* n, uint pos) {
     }
     a.mov(a.regs, 0, SLJIT_MEM | a.la, k.act_bottom);
     void* declined = sljit_emit_cmp(c, SLJIT_EQUAL, R0, 0, SLJIT_IMM, vm::JIT_CALL_SLOW);
-    a.store(a.w.a, R1);
-    a.track_heap_store(a.w.a);
     self.spill_live(i, false, across);
+    OptNode* next = across ? &self.g.nodes[(sz)i + 1] : null;
+    if (next == null || next.op != OptOp.CHECK_I32 || next.cc != CHECK_RETURN_I32 || next.reg < 0) {
+        // A window consumer or a spilled check needs the boxed result now.
+        void* boxed = sljit_emit_cmp(c, SLJIT_NOT_EQUAL, R0, 0, SLJIT_IMM, REG_RETURN_I32);
+        sljit_emit_op2(c, SLJIT_AND, R1, 0, R1, 0, SLJIT_IMM, PAYLOAD_SPAN - 1);
+        sljit_emit_op2(c, SLJIT_OR, R1, 0, R1, 0, k_int_op(), k_int_w());
+        sljit_set_label(boxed, sljit_emit_label(c));
+        a.store(a.w.a, R1);
+        a.track_heap_store(a.w.a);
+    }
     void* done = sljit_emit_jump(c, SLJIT_JUMP);
     // The window holds every value (store_dirty), and the registers the snapshot names may not:
     // the entry uses them before it declines.
@@ -4005,20 +4010,17 @@ fn void OptCg.emit_node(&self, uint i, uint pos) {
         case NOT_I32:
             if (n.op == OptOp.NOT_I32) self.emit_bitop(i, n);
         case CHECK_I32:
-            // The register call stores R1 for recovery and restores only
-            // allocated registers. A forced exit hook can clobber R0 and R3.
+            // No safepoint separates a deferred result from this check. On
+            // a boxed return publish before checking so a miss resumes after
+            // the call without repeating its side effects.
             void* ready = null;
-            if (self.h.opt.force_reason == 0 && n.reg >= 0 && i > self.g.blocks[pos].first && self.g.nodes[(sz)i - 1].op == OptOp.CALL_REG) {
-                OptNode* call = &self.g.nodes[(sz)i - 1];
-                if (call.fidx == n.fidx) {
-                    self.decode(call);
-                    if (self.a.w.a == (uint)n.imm) {
-                        void* boxed = sljit_emit_cmp(c, SLJIT_NOT_EQUAL, R0, 0, SLJIT_IMM, REG_RETURN_I32);
-                        sljit_emit_op1(c, SLJIT_MOV, n.reg, 0, R3, 0);
-                        ready = sljit_emit_jump(c, SLJIT_JUMP);
-                        sljit_set_label(boxed, sljit_emit_label(c));
-                    }
-                }
+            if (n.reg >= 0 && n.cc == CHECK_RETURN_I32) {
+                void* boxed = sljit_emit_cmp(c, SLJIT_NOT_EQUAL, R0, 0, SLJIT_IMM, REG_RETURN_I32);
+                sljit_emit_op1(c, SLJIT_MOV, n.reg, 0, R1, 0);
+                ready = sljit_emit_jump(c, SLJIT_JUMP);
+                sljit_set_label(boxed, sljit_emit_label(c));
+                self.a.store((uint)n.imm, R1);
+                self.a.track_heap_store((uint)n.imm);
             }
             self.emit_check_int(i, n);
             if (ready != null) sljit_set_label(ready, sljit_emit_label(c));

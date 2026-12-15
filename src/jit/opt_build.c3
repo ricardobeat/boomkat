@@ -1051,7 +1051,17 @@ fn uint OptBuild.operand(&self, uint reg, OptRep want) {
     if (s.node == NO_NODE && self.load_def[reg] != NO_NODE) self.ask_load(self.load_def[reg], reg, want);
     if (s.node == NO_NODE) {
         uint n = self.guarded(want == OptRep.INT32 ? OptOp.CHECK_I32 : OptOp.CHECK_NUM, want, reg);
-        self.set(reg, n, false);
+        // A register result consumed immediately can stay unboxed. Mark it
+        // dirty so snapshots, frame calls and outgoing edges publish it on demand.
+        bool deferred = false;
+        if (want == OptRep.INT32 && n > self.g.blocks[self.pos].first && self.cur_fn == 0 && self.h.opt.force_reason == 0) {
+            OptNode* prev = &self.g.nodes[(sz)n - 1];
+            if (prev.op == OptOp.CALL_REG && prev.fidx == 0 && prev.home == reg) {
+                self.g.nodes[n].cc = CHECK_RETURN_I32;
+                deferred = true;
+            }
+        }
+        self.set(reg, n, deferred);
         return n;
     }
     return self.convert(s.node, want);
@@ -2867,6 +2877,7 @@ fn bool OptBuild.reg_call(&self, CompiledFunction* cf) {
     uint callee_reg = var_call ? self.w.a : self.w.b;
     uint n = self.add(OptOp.CALL_REG, OptRep.NONE, NO_NODE, NO_NODE, (long)self.pc);
     self.g.nodes[n].key = cf;
+    self.g.nodes[n].home = self.w.a;
     self.forget_facts();
     self.snapshot(n);
     if (self.cur_fn != 0) {
