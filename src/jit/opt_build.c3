@@ -1782,7 +1782,7 @@ fn void OptBuild.ask_value(&self, uint reg) {
     Opcode o = kf.code[key & 0xFFFFFF].op;
     // A global read is a load only in an inlined body (the function's own is a GENERIC).
     if (o != Opcode.GETPROPC && o != Opcode.GETPROPC_CACHED && o != Opcode.GETTHISC && o != Opcode.GETCAP
-        && o != Opcode.GETPROP && ((o != Opcode.GETGLOBAL && o != Opcode.GETVAR) || si1 == 0)) return;
+        && o != Opcode.GETPROP && o != Opcode.GETPROP_CACHE && ((o != Opcode.GETGLOBAL && o != Opcode.GETVAR) || si1 == 0)) return;
     foreach (&c : self.load_reps) if (c.block == key) return;
     self.load_reps.push({ .block = key, .reg = reg, .rep = OptRep.VALUE });
     self.load_changed = true;
@@ -4735,7 +4735,9 @@ fn bool OptBuild.lower_op(&self) {
                 return true;
             }
             return self.load_this();
-        case GETPROP:
+        case GETPROP: case GETPROP_CACHE:
+            // An integer index is already a property key in the VM. On a
+            // miss, baseline still performs GETPROP_CACHE's key writeback.
             return self.get_elem();
         case GETPROPC:
         case GETPROPC_CACHED:

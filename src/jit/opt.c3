@@ -471,7 +471,7 @@ fn bool opt_has_int_work(CompiledFunction* f) {
     uint work = 0;
     for (uint i = 0; i < f.code_count; i++) {
         Opcode op = f.code[i].op;
-        if (vm::has_feedback(op) || op == Opcode.GETPROP || op == Opcode.PUTPROP) {
+        if (vm::has_feedback(op) || op == Opcode.GETPROP || op == Opcode.GETPROP_CACHE || op == Opcode.PUTPROP) {
             if (++work >= OPT_INT_WORK) return true;
         }
     }
@@ -487,7 +487,7 @@ fn bool opt_has_field_feedback(CompiledFunction* f) {
     uint sites = 0;
     for (uint i = 0; i < f.code_count; i++) {
         switch (f.code[i].op) {
-            case GETPROP:
+            case GETPROP: case GETPROP_CACHE:
                 // An element read of arrays alone, which the tier loads inline with its index
                 // unboxed.
                 if (opt_elem_arrays_only(f, i)) return true;
@@ -1230,7 +1230,7 @@ fn bool opt_learn_receiver(Dispatch* ds, CompiledFunction* f, uint pc, uint base
 // A slow path of the element read at word `pc` of `f` taken for a string receiver: the rebuild
 // reads its units too (OptCg.string_elem). True when that is new.
 fn bool opt_note_string_elem(Dispatch* ds, CompiledFunction* f, uint pc) {
-    if (f.code[pc].op != Opcode.GETPROP || !ds.regs_base[f.code[pc].b].is_string()) return false;
+    if ((f.code[pc].op != Opcode.GETPROP && f.code[pc].op != Opcode.GETPROP_CACHE) || !ds.regs_base[f.code[pc].b].is_string()) return false;
     hobject::ICEntry* ic = &((hobject::ICEntry*)f.ic_entries)[pc];
     if ((ic.feedback & hobject::FB_STRING_RECV) != 0) return false;
     ic.feedback |= hobject::FB_STRING_RECV;
@@ -1256,7 +1256,7 @@ fn bool opt_note_operands(Dispatch* ds, CompiledFunction* f, uint pc, long reaso
         // An element access whose key was no int32: the rebuild reads it by key (OptBuild.index_ok).
         // Else a typed load (an element, field, closure or global read) found a value its int32
         // node cannot hold, which the rebuild reads as a double (OptBuild.typed_load).
-        TVal* key = d.insn.op == Opcode.GETPROP ? regs + d.insn.c : (d.insn.op == Opcode.PUTPROP ? regs + d.insn.b : null);
+        TVal* key = (d.insn.op == Opcode.GETPROP || d.insn.op == Opcode.GETPROP_CACHE) ? regs + d.insn.c : (d.insn.op == Opcode.PUTPROP ? regs + d.insn.b : null);
         ic.feedback |= key != null && !key.is_fastint() ? hobject::FB_KEY : hobject::FB_DBL;
         return ic.feedback != before;
     }
