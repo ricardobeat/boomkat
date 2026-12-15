@@ -3496,13 +3496,18 @@ fn void OptCg.emit_lnot(&self, uint i, OptNode* n) {
 // Whether the operand of LNOT or BRANCH_TRUTH `n` is a number or a boolean, whose truth the code
 // reads directly.
 fn bool OptCg.known_truth(&self, OptNode* n) {
-    if (n.a == NO_NODE) return false;
+    if (n.a == NO_NODE || self.g.nodes[n.a].sunk) return false;
     OptNode* x = &self.g.nodes[n.a];
     return x.rep != OptRep.VALUE || self.g.is_boolean(x);
 }
 
 // The baseline's truth test of the operand of `n`: a VALUE node, or window slot `n.imm`.
 fn void OptCg.truth_test(&self, OptNode* n, Jumps* truthy, Jumps* falsy) {
+    if (n.a != NO_NODE && self.g.nodes[n.a].sunk) {
+        self.a.call.len = 0;
+        truthy.add(sljit_emit_jump(self.a.c, SLJIT_JUMP));
+        return;
+    }
     if (n.a != NO_NODE) {
         self.value_to(n.a, R0);
     } else {

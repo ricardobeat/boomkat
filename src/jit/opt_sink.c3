@@ -6,6 +6,7 @@
 // answers is a load from the owner the site validated (OptSinkSite). The object may only flow
 // through COPY nodes into
 //   - the receiver of a LOAD_FIELD, STORE_FIELD or ADD_FIELD whose key the graph can follow,
+//   - a truth test (an ordinary object is always truthy),
 //   - the receiver of an inlined call (CHECK_CALLEE.b), and
 //   - the dirty registers of nodes whose only use of them is an exit, which allocates the object
 //     there with the fields it has (an OptMat) and stores it to each register that holds it.
@@ -194,6 +195,8 @@ fn bool OptGraph.try_sink(&self, OptSinkScratch* s, uint v, bool trace) {
                 s.edits.push({ .act = ALIAS, .node = j });
                 continue;
             }
+            // Keep the operand for truth_test, which recognizes a sunk object or its copy.
+            if (on_a && (n.op == OptOp.LNOT || n.op == OptOp.BRANCH_TRUTH)) continue;
             if (on_a || on_c || !on_b) { ok = false; break; }
             switch (n.op) {
                 case LOAD_FIELD:
