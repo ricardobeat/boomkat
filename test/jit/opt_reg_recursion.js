@@ -10,3 +10,13 @@ for (var i = 0; i < 50; i++) t += depth(1000);
 print(t, depth(3000));
 for (var i = 0; i < 50; i++) t = sum(400, 0);
 print(t, sum(300, 0.5), sum(500, 1e9 * 3));
+
+// A register return feeds an immediate integer check. A fractional leaf
+// forces a boxed return and an exit in its caller, then integers resume.
+function triangular(n, seed) {
+    if (n <= 0) return seed;
+    return triangular(n - 1, seed) + n;
+}
+var total = 0;
+for (var j = 0; j < 4000; j++) total += triangular(16, 0);
+print(total, triangular(16, 0.5), triangular(16, -200), triangular(16, 2147483640));

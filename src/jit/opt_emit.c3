@@ -3742,6 +3742,46 @@ fn uint OptCg.emit_test(&self, uint i, OptNode* n, void** jumps) {
     return count;
 }
 
+// A register caller always gets the boxed result in R1 for its frame. For
+// an integer result it can also consume R3 directly at the next CHECK_I32.
+const long REG_RETURN_I32 = -2;
+
+fn void OptCg.try_int_return(&self, OptNode* n) {
+    Asm* a = self.a;
+    uint pc = (uint)n.imm;
+    if (!REG_CALLS || n.fidx != 0 || a.f.code[pc].op != Opcode.RET || a.f.maps_formals()) return;
+    uint slot = a.f.code[pc].a;
+    for (uint j = 0; j < n.dirty_count; j++) {
+        OptDirty d = self.g.dirty[(sz)(n.dirty_first + j)];
+        if (d.reg != slot) continue;
+        OptNode* value = &self.g.nodes[d.node];
+        if (value.rep != OptRep.INT32 || value.reg < 0 || frame_state_possible(a.f)) return;
+        // Only a plain frame entered by emit_call_reg. Constructors, other
+        // return destinations and non-lean frames use emit_return_body.
+        void* c = a.c;
+        CallLayout* k = call_layout();
+        long lean = (long)((vm::TH_LEAN_FRAME_FLAGS & ~vm::ACT_FLAG_JIT_CALLED) | vm::ACT_FLAG_LAZY);
+        Jumps normal;
+        normal.add(sljit_emit_cmp(c, SLJIT_NOT_EQUAL, SLJIT_MEM | a.la, k.act_native_ret, SLJIT_IMM, (long)(usz)trampoline().reg_ret));
+        a.mov(R0, 0, SLJIT_MEM | a.la, k.act_flags, SLJIT_MOV_U32);
+        sljit_emit_op2(c, SLJIT_AND, R0, 0, R0, 0, SLJIT_IMM, ~lean & 0xFFFFFFFF);
+        normal.add(sljit_emit_cmp(c, SLJIT_NOT_EQUAL, R0, 0, SLJIT_IMM, vm::ACT_FLAG_JIT_CALLED));
+        a.mov(R3, 0, value.reg, 0);
+        sljit_emit_op2(c, SLJIT_AND, R1, 0, R3, 0, SLJIT_IMM, PAYLOAD_SPAN - 1);
+        sljit_emit_op2(c, SLJIT_OR, R1, 0, R1, 0, k_int_op(), k_int_w());
+        void* stale = sljit_emit_cmp(c, SLJIT_NOT_EQUAL, SLJIT_MEM | a.ds, a.lay.ds_act, a.la, 0);
+        a.mov(SLJIT_MEM | a.ds, a.lay.ds_act, SLJIT_IMM, 0);
+        sljit_set_label(stale, sljit_emit_label(c));
+        sljit_emit_op2(c, SLJIT_SUB, a.la, 0, a.la, 0, SLJIT_IMM, (long)Activation::size);
+        a.mov(R0, 0, SLJIT_IMM, REG_RETURN_I32);
+        a.mov(R2, 0, SLJIT_MEM | reg_sp(), jit_frame().link_off);
+        sljit_shim_adjust_sp(c, REG_FRAME_BYTES);
+        sljit_emit_op_src(c, SLJIT_FAST_RETURN, R2, 0);
+        normal.bind(sljit_emit_label(c));
+        return;
+    }
+}
+
 fn void OptCg.emit_generic(&self, uint i, OptNode* n) {
     void* c = self.a.c;
     self.store_dirty(n.dirty_first, n.dirty_count);
@@ -3948,7 +3988,23 @@ fn void OptCg.emit_node(&self, uint i, uint pos) {
         case NOT_I32:
             if (n.op == OptOp.NOT_I32) self.emit_bitop(i, n);
         case CHECK_I32:
+            // The register call stores R1 for recovery and restores only
+            // allocated registers. A forced exit hook can clobber R0 and R3.
+            void* ready = null;
+            if (self.h.opt.force_reason == 0 && n.reg >= 0 && i > self.g.blocks[pos].first && self.g.nodes[(sz)i - 1].op == OptOp.CALL_REG) {
+                OptNode* call = &self.g.nodes[(sz)i - 1];
+                if (call.fidx == n.fidx) {
+                    self.decode(call);
+                    if (self.a.w.a == (uint)n.imm) {
+                        void* boxed = sljit_emit_cmp(c, SLJIT_NOT_EQUAL, R0, 0, SLJIT_IMM, REG_RETURN_I32);
+                        sljit_emit_op1(c, SLJIT_MOV, n.reg, 0, R3, 0);
+                        ready = sljit_emit_jump(c, SLJIT_JUMP);
+                        sljit_set_label(boxed, sljit_emit_label(c));
+                    }
+                }
+            }
             self.emit_check_int(i, n);
+            if (ready != null) sljit_set_label(ready, sljit_emit_label(c));
         case CHECK_NUM:
             self.emit_check_num(i, n);
         case LOAD_CAP:
@@ -4044,6 +4100,7 @@ fn void OptCg.emit_node(&self, uint i, uint pos) {
             self.emit_edge(pos, 1, true);
             self.defer_taken(pos, &jumps[0], count);
         case GENERIC:
+            self.try_int_return(n);
             self.emit_generic(i, n);
         case CALL_REG:
             self.emit_call_reg(i, n, pos);
