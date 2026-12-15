@@ -620,6 +620,10 @@ struct OptCallees {
 }
 
 struct OptGraph {
+    // Caller PCs that failed flat inlining. Keep across clear() when retrying
+    // allocation, but reconsider them on the next compilation with fresh feedback.
+    uint[16] excluded_pcs;
+    uint excluded_count;
     OptRegion region;
     List{OptPoly} polys;
     List{OptCallees} callees;

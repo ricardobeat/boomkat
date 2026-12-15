@@ -244,10 +244,6 @@ struct OptBuild {
     // Per site: the OptGraph.fns entry its head pushed in this round.
     uint* site_fn;
     uint flat_count;
-    // Flat sites to leave as calls (by the caller's pc of the call), and why the last build was
-    // abandoned: a flat body that could not be lowered, whose site is then excluded in a rebuild.
-    uint* exclude;
-    uint exclude_count;
     bool flat_fail;
     uint flat_fail_pc;
     // A flat body that failed to lower in this round (its site and why): it only counts once the
@@ -3524,7 +3520,7 @@ fn void OptBuild.find_sites(&self) {
             size += t.cfg.instruction_count + (t.poly ? 2 : 0);
         }
         bool skip = !ok || i + 1 >= count || flat_total + size + count > compiler::DEFAULT_CFG_BUDGET.max_instructions;
-        for (uint e = 0; e < self.exclude_count; e++) skip = skip || self.exclude[e] == self.cfg.nodes[i].view.pc;
+        for (uint e = 0; e < self.g.excluded_count; e++) skip = skip || self.g.excluded_pcs[e] == self.cfg.nodes[i].view.pc;
         if (!skip && self.h.opt.inline_seen >= self.h.opt.inline_max) skip = true;
         if (skip) {
             for (sz j = self.sites.len(); j > si; j--) self.sites[j - 1].free_site();
@@ -3559,7 +3555,7 @@ fn bool OptBuild.poly_sites(&self, uint i, uint* flat_total) {
     if ((ic.feedback & hobject::FB_DOTCALL) != 0) return false;
     uint n = hobject::ic_call_count(ic);
     if (n < 2 || opt_site_banned(self.f, self.f, view.next_pc - 1)) return false;
-    for (uint e = 0; e < self.exclude_count; e++) if (self.exclude[e] == view.pc) return false;
+    for (uint e = 0; e < self.g.excluded_count; e++) if (self.g.excluded_pcs[e] == view.pc) return false;
     if (self.h.opt.inline_seen >= self.h.opt.inline_max) return false;
     if (self.site_of == null) self.site_of = mem::new_array(uint, self.cfg.instruction_count);
     uint prev = 0;
@@ -5299,21 +5295,17 @@ fn bool OptBuild.compute_edges(&self) {
 // body cannot be lowered is left as a call and the graph is built again.
 // The joins in `windowed` keep the value of their register in its window slot instead of a phi.
 fn OptRefuse opt_build_graph(Heap* h, CompiledFunction* f, OptGraph* g, OptBuild* b, Opcode* refused_op, bool no_inline, List{OptJoin}* windowed = null) {
-    uint[16] exclude;
-    uint excluded = 0;
     while (true) {
-        OptRefuse why = opt_build_once(h, f, g, b, refused_op, no_inline, &exclude[0], excluded, windowed);
-        if (why == OptRefuse.NONE || !b.flat_fail || excluded == exclude.len) return why;
-        exclude[excluded++] = b.flat_fail_pc;
+        OptRefuse why = opt_build_once(h, f, g, b, refused_op, no_inline, windowed);
+        if (why == OptRefuse.NONE || !b.flat_fail || g.excluded_count == g.excluded_pcs.len) return why;
+        g.excluded_pcs[g.excluded_count++] = b.flat_fail_pc;
         b.free();
     }
 }
 
-fn OptRefuse opt_build_once(Heap* h, CompiledFunction* f, OptGraph* g, OptBuild* b, Opcode* refused_op, bool no_inline, uint* exclude, uint exclude_count, List{OptJoin}* windowed) {
+fn OptRefuse opt_build_once(Heap* h, CompiledFunction* f, OptGraph* g, OptBuild* b, Opcode* refused_op, bool no_inline, List{OptJoin}* windowed) {
     *b = {};
     b.windowed = windowed;
-    b.exclude = exclude;
-    b.exclude_count = exclude_count;
     b.no_inline = no_inline;
     b.h = h;
     b.f = f;
