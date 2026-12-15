@@ -1112,14 +1112,18 @@ fn void OptCg.emit_load_elem(&self, uint i, OptNode* n) {
         other = a.array_or_typed(0);
     }
     int x = self.array_slot(n.a, true);
-    // An `undefined` leaves unless it is an element of a packed array.
-    void* value = sljit_emit_cmp(c, SLJIT_NOT_EQUAL, R0, 0, SLJIT_IMM, K_UNDEF);
-    sljit_emit_op1(c, SLJIT_MOV_U32, R2, 0, SLJIT_MEM | R1, a.lay.obj_gc);
-    sljit_emit_op2(c, SLJIT_AND, R2, 0, R2, 0, SLJIT_IMM, a.lay.packed_mask);
-    a.call.add(sljit_emit_cmp(c, SLJIT_EQUAL, R2, 0, SLJIT_IMM, 0));
-    sljit_emit_op1(c, SLJIT_MOV_U32, R2, 0, SLJIT_MEM | R1, a.lay.obj_array_len);
-    a.call.add(sljit_emit_cmp(c, SLJIT_GREATER_EQUAL, x, 0, R2, 0));
-    sljit_set_label(value, sljit_emit_label(c));
+    // A numeric load's type check already rejects undefined, including the
+    // hole sentinel. Baseline resolves inherited elements on that exit.
+    if (n.rep == OptRep.NONE || n.rep == OptRep.VALUE) {
+        // An `undefined` leaves unless it is an element of a packed array.
+        void* value = sljit_emit_cmp(c, SLJIT_NOT_EQUAL, R0, 0, SLJIT_IMM, K_UNDEF);
+        sljit_emit_op1(c, SLJIT_MOV_U32, R2, 0, SLJIT_MEM | R1, a.lay.obj_gc);
+        sljit_emit_op2(c, SLJIT_AND, R2, 0, R2, 0, SLJIT_IMM, a.lay.packed_mask);
+        a.call.add(sljit_emit_cmp(c, SLJIT_EQUAL, R2, 0, SLJIT_IMM, 0));
+        sljit_emit_op1(c, SLJIT_MOV_U32, R2, 0, SLJIT_MEM | R1, a.lay.obj_array_len);
+        a.call.add(sljit_emit_cmp(c, SLJIT_GREATER_EQUAL, x, 0, R2, 0));
+        sljit_set_label(value, sljit_emit_label(c));
+    }
     if (other != null) {
         $if features::BUFFERS:
             void* done = sljit_emit_jump(c, SLJIT_JUMP);

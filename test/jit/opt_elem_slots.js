@@ -68,3 +68,13 @@ Object.defineProperty(named, 2, { get: function () { return 7; }, set: function 
 for (var q = 0; q < 2000; q++) readThenWrite([1, 2, 3], 10);
 out.push(readThenWrite([1, 2, 3], 10), readThenWrite(frozen, 10), readThenWrite(named, 10), frozen.join(), named.join());
 print(out.join(" "));
+
+// A numeric load that encounters a hole must resume at the property read.
+function numericRead(a, i) { return a[i] + 1; }
+var dense = [1, 2, 3];
+for (var j = 0; j < 5000; j++) numericRead(dense, j % 3);
+delete dense[1];
+Array.prototype[1] = 41;
+var inherited = numericRead(dense, 1);
+delete Array.prototype[1];
+if (inherited !== 42 || !isNaN(numericRead(dense, 1))) print("numeric hole FAIL");
