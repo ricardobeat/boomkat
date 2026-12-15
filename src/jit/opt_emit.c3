@@ -2207,11 +2207,11 @@ fn void OptCg.emit_check_callee(&self, uint i, OptNode* n) {
 // `i` or later occupies its register there) stored to the frame's save area, or loaded back from it,
 // around a call of C from inside the node. The node's own operands count: an exit after the call
 // publishes them. Uses no other register.
-fn void OptCg.spill_live(&self, uint i, bool save) {
+fn void OptCg.spill_live(&self, uint i, bool save, bool across = false) {
     void* c = self.a.c;
     for (uint j = 0; j < i; j++) {
         OptNode* nd = &self.g.nodes[j];
-        if (!nd.allocated() || nd.reg < 0 || nd.last_use < i) continue;
+        if (!nd.allocated() || nd.reg < 0 || nd.last_use < i || (across && nd.last_use == i)) continue;
         if (nd.rep.is_gpr()) {
             long off = CALL_FRAME_BYTES + 8 * (long)(nd.reg - self.pools.int_first);
             if (save) {
@@ -3783,7 +3783,7 @@ fn void OptCg.emit_generic(&self, uint i, OptNode* n) {
 // a callee that leaves rather than returns leaves them to continue in their baseline code. The
 // slots those records expose to the collector that hold nothing live are cleared first
 // (OptBuild.dead_slots). A decline leaves from the innermost body (opt_inline_exit).
-fn void OptCg.emit_call_reg(&self, uint i, OptNode* n) {
+fn void OptCg.emit_call_reg(&self, uint i, OptNode* n, uint pos) {
     Asm* a = self.a;
     void* c = a.c;
     CallLayout* k = call_layout();
@@ -3794,7 +3794,11 @@ fn void OptCg.emit_call_reg(&self, uint i, OptNode* n) {
     uint callee = var_call ? a.w.a : a.w.b;
     uint nargs = var_call ? a.w.b : a.w.c;
     CompiledFunction* cf = (CompiledFunction*)n.key;
-    self.spill_live(i, true);
+    // The window already holds the arguments and exit state. Inside a block
+    // save only values used after the call. At its end, edge moves and loop
+    // live ranges also use the last instruction as their use point.
+    bool across = i + 1 < self.g.blocks[pos].end;
+    self.spill_live(i, true, across);
     // A plain call's receiver is undefined, as th_publish_lean's clear_this makes it.
     if (!method) a.store(callee + 1, SLJIT_IMM, K_UNDEF);
     // An interrupt an embedder requested leaves for the baseline code, whose call takes the generic
@@ -3840,12 +3844,12 @@ fn void OptCg.emit_call_reg(&self, uint i, OptNode* n) {
     void* declined = sljit_emit_cmp(c, SLJIT_EQUAL, R0, 0, SLJIT_IMM, vm::JIT_CALL_SLOW);
     a.store(a.w.a, R1);
     a.track_heap_store(a.w.a);
-    self.spill_live(i, false);
+    self.spill_live(i, false, across);
     void* done = sljit_emit_jump(c, SLJIT_JUMP);
     // The window holds every value (store_dirty), and the registers the snapshot names may not:
     // the entry uses them before it declines.
     sljit_set_label(declined, sljit_emit_label(c));
-    self.spill_live(i, false);
+    self.spill_live(i, false, across);
     self.exit_stored(sljit_emit_jump(c, SLJIT_JUMP), i, OptExit.DEEP);
     self.exit_stored(no_code, i, OptExit.DECLINED);
     self.exit_stored(no_entry, i, OptExit.DECLINED);
@@ -4042,7 +4046,7 @@ fn void OptCg.emit_node(&self, uint i, uint pos) {
         case GENERIC:
             self.emit_generic(i, n);
         case CALL_REG:
-            self.emit_call_reg(i, n);
+            self.emit_call_reg(i, n, pos);
         case NEW_OBJECT:
             if (n.sunk) {
                 self.emit_sunk_object(i, n);
