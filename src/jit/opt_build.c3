@@ -2052,12 +2052,12 @@ fn bool OptBuild.get_field(&self) {
         return true;
     }
     // A property of a prototype is read through the entry at run time, with no shape fact, unless
-    // the entry has only ever held the one receiver (OptNode.exact). An inlined body's entry is
-    // shared by every caller, whose receivers no one of them speaks for.
+    // the entry has only ever held the one receiver (OptNode.exact). An inlined receiver is guarded at the read
+    // as well, and a miss records the new receiver in the shared entry.
     bool inherited = ic.has_proto;
     // An own read whose site also met receivers inheriting the property proves no one shape.
     bool mono = ic.chain_len == 0 && (inherited || !opt_has_retained(self.h, ic));
-    bool exact = inherited && self.cur_fn == 0 && self.w.op != Opcode.GETTHISC && opt_settled_shape(self.h, ic) != null && ic.chain.protos == null;
+    bool exact = inherited && self.w.op != Opcode.GETTHISC && opt_settled_shape(self.h, ic) != null && ic.chain.protos == null;
     // A string primitive's read is an own property of String.prototype by its shape.
     bool string = mono && !inherited && self.w.op != Opcode.GETTHISC && self.h.string_proto != null
         && ic.shape_id == self.h.string_proto.shape_id;
