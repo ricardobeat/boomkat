@@ -20,3 +20,10 @@ function triangular(n, seed) {
 var total = 0;
 for (var j = 0; j < 4000; j++) total += triangular(16, 0);
 print(total, triangular(16, 0.5), triangular(16, -200), triangular(16, 2147483640));
+
+// Negative first arguments must sign-extend on recursive entry. Fractional
+// arguments and deep calls still use the ordinary frame checks.
+function climb(n) { return n >= 0 ? n : 1 + climb(n + 1); }
+var steps = 0;
+for (var j = 0; j < 4000; j++) steps += climb(-32);
+print(steps, climb(-1000), climb(-12.5));

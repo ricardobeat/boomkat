@@ -85,6 +85,7 @@ struct OptCg {
     List{OptTaken} taken;
     List{OptPoll} polls;
     bool forced_done;
+    bool sends_int_arg;
     // The native stack offset of the function's capture records (the running closure's), which
     // every entry loads once (emit_cap_refs); -1 when no read of the function's own uses it.
     long cap_slot;
@@ -3868,7 +3869,23 @@ fn void OptCg.emit_call_reg(&self, uint i, OptNode* n, uint pos) {
     a.mov(SLJIT_MEM | a.la, k.act_curr_pc, R4, 0);
     sljit_emit_op2(c, SLJIT_ADD, R1, 0, a.regs, 0, SLJIT_IMM, (long)(callee + 2) * TVal::size);
     sljit_emit_op2(c, SLJIT_ADD, R2, 0, a.regs, 0, SLJIT_IMM, (long)a.w.a * TVal::size);
-    a.mov(R3, 0, SLJIT_IMM, (long)nargs | (method ? CALL_METHOD : CALL_PLAIN));
+    long packed = (long)nargs | (method ? CALL_METHOD : CALL_PLAIN);
+    // Self calls can reuse the first entry guard's representation. Keep
+    // the frame copy for stack limits, GC service and code replacement.
+    int arg = -1;
+    if (n.fidx == 0 && cf == a.f && nargs > 0 && self.g.nodes[0].op == OptOp.CHECK_I32 && self.g.nodes[0].imm == 0) {
+        for (uint j = 0; j < n.dirty_count; j++) {
+            OptDirty d = self.g.dirty[(sz)(n.dirty_first + j)];
+            if (d.reg == callee + 2 && self.g.nodes[d.node].rep == OptRep.INT32) arg = self.g.nodes[d.node].reg;
+        }
+    }
+    if (arg >= 0) {
+        self.sends_int_arg = true;
+        sljit_emit_op2(c, SLJIT_SHL, R3, 0, arg, 0, SLJIT_IMM, 32);
+        sljit_emit_op2(c, SLJIT_OR, R3, 0, R3, 0, SLJIT_IMM, packed | CALL_I32);
+    } else {
+        a.mov(R3, 0, SLJIT_IMM, packed);
+    }
     sljit_emit_ijump(c, SLJIT_FAST_CALL, R0, 0);
     // The entry used the window register; the return left this frame's record in its register,
     // above which the records of the bodies' frames end with the call. A callee that returned
@@ -4204,6 +4221,7 @@ fn BaselineCode* opt_emit(Heap* h, CompiledFunction* f, OptGraph* g, OptCode* oc
     cg.init();
     defer cg.free();
     uint blocks = (uint)g.blocks.len();
+    void* after_arg = null;
     cg.labels = mem::new_array(void*, blocks);
     cg.osr_labels = mem::new_array(void*, blocks);
     // Where each node's code starts, and the end of the last (--jit-dump-feedback).
@@ -4217,6 +4235,10 @@ fn BaselineCode* opt_emit(Heap* h, CompiledFunction* f, OptGraph* g, OptCode* oc
         for (uint i = blk.first; i < blk.end; i++) {
             if (node_labels.len != 0) node_labels[i] = sljit_emit_label(c);
             cg.emit_node(i, pos);
+            if (i == 0 && pos == 0 && !blk.osr && cap_slot < 0 && h.opt.force_reason == 0
+                && g.nodes[i].op == OptOp.CHECK_I32 && g.nodes[i].imm == 0 && g.nodes[i].reg >= 0) {
+                after_arg = sljit_emit_label(c);
+            }
             bc.insns++;
         }
     }
@@ -4239,7 +4261,7 @@ fn BaselineCode* opt_emit(Heap* h, CompiledFunction* f, OptGraph* g, OptCode* oc
     void* call_entry = null;
     if (call_entry_eligible(f) && g.region.end == 0) {
         a.labels[0] = g.blocks[0].osr ? cg.osr_labels[0] : cg.labels[0];
-        call_entry = a.emit_call_entry(bc, touch: true);
+        call_entry = a.emit_call_entry(bc, touch: true, after_arg: cg.sends_int_arg ? after_arg : null, arg_reg: g.nodes[0].reg);
     }
     foreach (gt : cg.gotos) sljit_set_label(gt.jump, cg.labels[gt.block]);
     if (a.finish(h, bc, call_entry) == null) return null;

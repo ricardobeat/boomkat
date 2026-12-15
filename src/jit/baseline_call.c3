@@ -45,6 +45,9 @@ const long CALL_CONSTRUCT = 1L << 19;
 // A getter a property read calls (Asm.emit_getter_call): the site's entry names
 // the property, not a callee to note. Cleared for the entry.
 const long CALL_GETTER = 1L << 20;
+// Register calls may carry a signed first argument in the upper word.
+// Without the marker the entire packed word fits below this bit.
+const long CALL_I32 = 1L << 30;
 
 // Whether `f`'s call entry takes a construction: a plain constructor that reads its `this`. One
 // that never does builds nothing worth a path of its own, and its entry tests no receiver.
@@ -242,7 +245,7 @@ fn void Asm.mov(&self, int dst, long dstw, int src, long srcw, int op = SLJIT_MO
 // and `locals` are the frame the body was emitted for. With `count_opt` the entry
 // counts toward the optimizing tier, considering the function at the threshold
 // (jit_entry_service). `touch` marks the code as entered (BaselineCode.touched).
-fn void* Asm.emit_call_entry(&self, BaselineCode* bc, bool count_opt = false, bool touch = false) {
+fn void* Asm.emit_call_entry(&self, BaselineCode* bc, bool count_opt = false, bool touch = false, void* after_arg = null, int arg_reg = -1) {
     void* c = self.c;
     CompiledFunction* f = self.f;
     CallLayout* k = call_layout();
@@ -384,6 +387,9 @@ fn void* Asm.emit_call_entry(&self, BaselineCode* bc, bool count_opt = false, bo
     if (builds || rest) sljit_emit_op2(c, SLJIT_AND, vm, 0, packed, 0, SLJIT_IMM, CALL_PLAIN - 1);
     bool takes_this = !f.call_flags.ignores_this;
     if (takes_this) sljit_emit_op2(c, SLJIT_AND, R4, 0, packed, 0, SLJIT_IMM, CALL_PLAIN | CALL_PRIM | CALL_CONSTRUCT);
+    // The VM scratch is free through the pending-GC test for simple entries.
+    bool int_arg = after_arg != null && !builds && !rest && !count_opt;
+    if (int_arg) self.mov(vm, 0, packed, 0);
     self.mov(undef, 0, SLJIT_IMM, K_UNDEF);
     self.mov(code, 0, SLJIT_IMM, (long)(usz)f.code);
     // A lazy record, and a heap_reg_count over the whole frame (Asm.frame_regs), in one word.
@@ -463,6 +469,13 @@ fn void* Asm.emit_call_entry(&self, BaselineCode* bc, bool count_opt = false, bo
     }
     self.mov(R1, 0, m | self.heap, k.heap_gc_pending, SLJIT_MOV_U8);
     void* pending = sljit_emit_cmp(c, SLJIT_NOT_EQUAL, R1, 0, SLJIT_IMM, 0);
+    // A service call may have clobbered the packed word. Its return and
+    // all ordinary entries use the checked argument in the published frame.
+    if (int_arg) {
+        sljit_set_label(sljit_emit_cmp(c, SLJIT_LESS, vm, 0, SLJIT_IMM, CALL_I32), self.labels[0]);
+        sljit_emit_op2(c, SLJIT_ASHR, arg_reg, 0, vm, 0, SLJIT_IMM, 32);
+        sljit_set_label(sljit_emit_jump(c, SLJIT_JUMP), after_arg);
+    }
     void* body = sljit_emit_label(c);
     sljit_set_label(sljit_emit_jump(c, SLJIT_JUMP), self.labels[0]);
     // A construction takes the receiver slot's new object as `this` with ACT_FLAG_CONSTRUCT; a
