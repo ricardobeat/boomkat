@@ -2301,6 +2301,7 @@ fn bool opt_math_of(uint builtin, OptMath* m) {
         case MATH_LOG: *m = LOG;
         case MATH_ATAN: *m = ATAN;
         case MATH_ATAN2: *m = ATAN2;
+        case MATH_IMUL: *m = IMUL;
         default: return false;
     }
     return true;
@@ -2349,7 +2350,8 @@ fn bool OptBuild.math_call(&self) {
     uint chk = self.add(OptOp.CHECK_BUILTIN, OptRep.NONE, cnode, NO_NODE, (long)builtin);
     self.g.nodes[chk].home = callee;
     self.snapshot(chk);
-    OptRep rep = ints ? OptRep.INT32 : OptRep.FLOAT64;
+    // imul takes ToInt32 of both operands, including doubles.
+    OptRep rep = (ints || m == IMUL) ? OptRep.INT32 : OptRep.FLOAT64;
     uint x = self.operand(callee + 2, rep);
     uint y = m.args == 2 ? self.operand(callee + 3, rep) : NO_NODE;
     if (x == NO_NODE || (m.args == 2 && y == NO_NODE)) return self.refuse(OptRefuse.FUNCTION);

@@ -984,6 +984,21 @@ fn void Asm.emit_math(&self, OptMath m, uint builtin, Jumps* miss) {
     uint x = self.w.b + 2;
     uint ra = self.w.a;
     self.guard_builtin(self.w.b, builtin, miss);
+    if (m == IMUL) {
+        // Tags and high payload bits cannot affect the low 32 product bits.
+        self.load(R0, x);
+        self.load(R1, x + 1);
+        sljit_emit_op2(c, SLJIT_ASHR, R3, 0, R0, 0, SLJIT_IMM, 48);
+        miss.add(sljit_emit_cmp(c, SLJIT_NOT_EQUAL, R3, 0, SLJIT_IMM, STAG_INT));
+        sljit_emit_op2(c, SLJIT_ASHR, R3, 0, R1, 0, SLJIT_IMM, 48);
+        miss.add(sljit_emit_cmp(c, SLJIT_NOT_EQUAL, R3, 0, SLJIT_IMM, STAG_INT));
+        sljit_emit_op2(c, SLJIT_MUL, R0, 0, R0, 0, R1, 0);
+        sljit_emit_op1(c, SLJIT_MOV_S32, R0, 0, R0, 0);
+        sljit_emit_op2(c, SLJIT_SHL, R0, 0, R0, 0, SLJIT_IMM, 16);
+        self.box_shifted(R0);
+        self.store(ra, R0);
+        return;
+    }
     Jumps done;
     Jumps floats;
     switch (m) {

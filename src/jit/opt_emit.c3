@@ -3055,6 +3055,13 @@ fn void OptCg.emit_math_int(&self, uint i, OptNode* n, OptMath m) {
         return;
     }
     int y = self.int_reg(n.b, R1);
+    if (m == IMUL) {
+        // Only the low word matters, even when the signed product overflows.
+        sljit_emit_op2(c, SLJIT_MUL, dst, 0, x, 0, y, 0);
+        sljit_emit_op1(c, SLJIT_MOV_S32, dst, 0, dst, 0);
+        self.def_int(i, dst);
+        return;
+    }
     // The result in R2 first: dst may be either operand's register.
     sljit_emit_op1(c, SLJIT_MOV, R2, 0, x, 0);
     void* keep = sljit_emit_cmp(c, (m == MIN ? SLJIT_SIG_LESS_EQUAL : SLJIT_SIG_GREATER_EQUAL) | SLJIT_32, x, 0, y, 0);

@@ -588,6 +588,7 @@ enum OptMath : char (uint args) {
     LOG {1},
     ATAN {1},
     ATAN2 {2},
+    IMUL {2},
 }
 
 // OptNode.cc of an EXIT that leaves a region (OptOp.EXIT).

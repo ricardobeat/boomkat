@@ -382,13 +382,12 @@ fn void builtin_math_clz32(BuiltinContext* ctx) {
 
 fn void builtin_math_imul(BuiltinContext* ctx) {
     double x = math_arg(ctx, 0);
+    if (ctx.should_throw) return;
     double y = math_arg(ctx, 1);
-    // Math.imul: ToUint32(x) * ToUint32(y) mod 2^32, then sign-fix to int32.
-    // Truncate toward zero (C3 `(long)` cast) so fractional inputs become 0.
-    long a_long = (long)x;
-    long b_long = (long)y;
-    uint a = (uint)a_long;
-    uint b = (uint)b_long;
+    if (ctx.should_throw) return;
+    // ToInt32 has the same low word as ToUint32, including for non-finite inputs.
+    uint a = (uint)types::toint32(x);
+    uint b = (uint)types::toint32(y);
     // Use 64-bit multiply to avoid signed-overflow UB; then take low 32 bits.
     ulong product = (ulong)a * (ulong)b;
     uint low = (uint)(product & 0xFFFFFFFFul);
