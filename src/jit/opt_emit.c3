@@ -3865,13 +3865,27 @@ fn void OptCg.emit_call_reg(&self, uint i, OptNode* n, uint pos) {
     Asm* a = self.a;
     void* c = a.c;
     CallLayout* k = call_layout();
-    self.store_dirty(n.dirty_first, n.dirty_count);
     self.decode(n);
     bool var_call = a.w.op == Opcode.CALL_VAR || a.w.op == Opcode.CALL_GLOBAL;
     bool method = a.w.op == Opcode.CALL;
     uint callee = var_call ? a.w.a : a.w.b;
     uint nargs = var_call ? a.w.b : a.w.c;
     CompiledFunction* cf = (CompiledFunction*)n.key;
+    // Self calls can reuse the first entry guard's representation. Keep
+    // the frame copy for stack limits, GC service and code replacement.
+    int arg = -1;
+    // The call kills the callee window. If every pending store goes there,
+    // a folded return needs none of them. Embedded heaps poll first.
+    bool delay = a.hp.capi_runtime == null;
+    if (n.fidx == 0 && cf == a.f && nargs > 0 && self.g.nodes[0].op == OptOp.CHECK_I32 && self.g.nodes[0].imm == 0) {
+        for (uint j = 0; j < n.dirty_count; j++) {
+            OptDirty d = self.g.dirty[(sz)(n.dirty_first + j)];
+            if (d.reg < callee) delay = false;
+            if (d.reg == callee + 2 && self.g.nodes[d.node].rep == OptRep.INT32) arg = self.g.nodes[d.node].reg;
+        }
+    }
+    void* base_return = delay ? self.try_base_return(arg) : null;
+    self.store_dirty(n.dirty_first, n.dirty_count);
     // The window already holds the arguments and exit state. Inside a block
     // save only values used after the call. At its end, edge moves and loop
     // live ranges also use the last instruction as their use point.
@@ -3885,16 +3899,7 @@ fn void OptCg.emit_call_reg(&self, uint i, OptNode* n, uint pos) {
         sljit_emit_op1(c, SLJIT_MOV_U32, R0, 0, SLJIT_MEM | a.heap, a.requested_off);
         requested = sljit_emit_cmp(c, SLJIT_NOT_EQUAL, R0, 0, SLJIT_IMM, 0);
     }
-    // Self calls can reuse the first entry guard's representation. Keep
-    // the frame copy for stack limits, GC service and code replacement.
-    int arg = -1;
-    if (n.fidx == 0 && cf == a.f && nargs > 0 && self.g.nodes[0].op == OptOp.CHECK_I32 && self.g.nodes[0].imm == 0) {
-        for (uint j = 0; j < n.dirty_count; j++) {
-            OptDirty d = self.g.dirty[(sz)(n.dirty_first + j)];
-            if (d.reg == callee + 2 && self.g.nodes[d.node].rep == OptRep.INT32) arg = self.g.nodes[d.node].reg;
-        }
-    }
-    void* base_return = self.try_base_return(arg);
+    if (!delay) base_return = self.try_base_return(arg);
     self.spill_live(i, true, across);
     if (cf != null) {
         a.mov(R0, 0, SLJIT_MEM, (long)(usz)&cf.jit_code);
