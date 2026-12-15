@@ -3806,6 +3806,46 @@ fn void OptCg.emit_generic(&self, uint i, OptNode* n) {
     }
 }
 
+// A guarded self call can execute its entry comparison before pushing a
+// frame. Only fold a pure fallthrough returning the argument or a constant.
+// The taken edge and pending collections still enter through the call label.
+fn void* OptCg.try_base_return(&self, int arg) {
+    Asm* a = self.a;
+    OptGraph* g = self.g;
+    if (arg < 0 || g.region.end != 0 || self.h.opt.force_reason != 0 || a.f.flags.needs_env
+        || a.f.arguments_in_reg() || a.f.maps_formals() || entry_params(a.f) == 0) return null;
+    OptBlock* head = &g.blocks[0];
+    if (head.osr || head.end != 3 || head.succ_count != 2 || head.move_count[1] != 0) return null;
+    // The caller has already matched CHECK_I32 of slot zero.
+    OptNode* bound = &g.nodes[1];
+    OptNode* test = &g.nodes[2];
+    if (bound.op != OptOp.CONST_I32 || test.op != OptOp.BRANCH || test.imm != (long)OptRep.INT32.ordinal
+        || test.a != 0 || test.b != 1 || test.fidx != 0) return null;
+    OptBlock* leaf = &g.blocks[head.succ[1]];
+    if (leaf.end <= leaf.first || leaf.succ_count != 0) return null;
+    OptNode* ret = &g.nodes[(sz)leaf.end - 1];
+    if (ret.op != OptOp.GENERIC || ret.fidx != 0 || a.f.code[ret.pc].op != Opcode.RET) return null;
+    uint slot = a.f.code[ret.pc].a;
+    bool identity = leaf.end == leaf.first + 1 && ret.dirty_count == 0 && slot == 0;
+    if (!identity) {
+        if (leaf.end != leaf.first + 2 || g.nodes[leaf.first].op != OptOp.CONST_I32 || ret.dirty_count != 1) return null;
+        OptDirty d = g.dirty[ret.dirty_first];
+        if (d.reg != slot || d.node != leaf.first) return null;
+    }
+    void* c = a.c;
+    void* recurse = sljit_emit_cmp(c, JMP_INT_COND[test.cc], arg, 0, SLJIT_IMM, bound.imm);
+    a.mov(R0, 0, SLJIT_MEM | a.heap, call_layout().heap_gc_pending, SLJIT_MOV_U8);
+    void* pending = sljit_emit_cmp(c, SLJIT_NOT_EQUAL, R0, 0, SLJIT_IMM, 0);
+    if (identity) { a.mov(R1, 0, arg, 0); }
+    else { a.mov(R1, 0, SLJIT_IMM, g.nodes[leaf.first].imm); }
+    a.mov(R0, 0, SLJIT_IMM, REG_RETURN_I32);
+    void* done = sljit_emit_jump(c, SLJIT_JUMP);
+    void* enter = sljit_emit_label(c);
+    sljit_set_label(recurse, enter);
+    sljit_set_label(pending, enter);
+    return done;
+}
+
 // CALL_REG: the call of n.key, which CHECK_CALLEE proved (or of the function the callee holds,
 // for a polymorphic call's null key), through the register label of the callee's code as it stands
 // (Asm.emit_call_entry): the direct label's path on a native frame of
@@ -3836,7 +3876,6 @@ fn void OptCg.emit_call_reg(&self, uint i, OptNode* n, uint pos) {
     // save only values used after the call. At its end, edge moves and loop
     // live ranges also use the last instruction as their use point.
     bool across = i + 1 < self.g.blocks[pos].end;
-    self.spill_live(i, true, across);
     // A plain call's receiver is undefined, as th_publish_lean's clear_this makes it.
     if (!method) a.store(callee + 1, SLJIT_IMM, K_UNDEF);
     // An interrupt an embedder requested leaves for the baseline code, whose call takes the generic
@@ -3846,6 +3885,17 @@ fn void OptCg.emit_call_reg(&self, uint i, OptNode* n, uint pos) {
         sljit_emit_op1(c, SLJIT_MOV_U32, R0, 0, SLJIT_MEM | a.heap, a.requested_off);
         requested = sljit_emit_cmp(c, SLJIT_NOT_EQUAL, R0, 0, SLJIT_IMM, 0);
     }
+    // Self calls can reuse the first entry guard's representation. Keep
+    // the frame copy for stack limits, GC service and code replacement.
+    int arg = -1;
+    if (n.fidx == 0 && cf == a.f && nargs > 0 && self.g.nodes[0].op == OptOp.CHECK_I32 && self.g.nodes[0].imm == 0) {
+        for (uint j = 0; j < n.dirty_count; j++) {
+            OptDirty d = self.g.dirty[(sz)(n.dirty_first + j)];
+            if (d.reg == callee + 2 && self.g.nodes[d.node].rep == OptRep.INT32) arg = self.g.nodes[d.node].reg;
+        }
+    }
+    void* base_return = self.try_base_return(arg);
+    self.spill_live(i, true, across);
     if (cf != null) {
         a.mov(R0, 0, SLJIT_MEM, (long)(usz)&cf.jit_code);
     } else {
@@ -3867,15 +3917,6 @@ fn void OptCg.emit_call_reg(&self, uint i, OptNode* n, uint pos) {
     sljit_emit_op2(c, SLJIT_ADD, R1, 0, a.regs, 0, SLJIT_IMM, (long)(callee + 2) * TVal::size);
     sljit_emit_op2(c, SLJIT_ADD, R2, 0, a.regs, 0, SLJIT_IMM, (long)a.w.a * TVal::size);
     long packed = (long)nargs | (method ? CALL_METHOD : CALL_PLAIN);
-    // Self calls can reuse the first entry guard's representation. Keep
-    // the frame copy for stack limits, GC service and code replacement.
-    int arg = -1;
-    if (n.fidx == 0 && cf == a.f && nargs > 0 && self.g.nodes[0].op == OptOp.CHECK_I32 && self.g.nodes[0].imm == 0) {
-        for (uint j = 0; j < n.dirty_count; j++) {
-            OptDirty d = self.g.dirty[(sz)(n.dirty_first + j)];
-            if (d.reg == callee + 2 && self.g.nodes[d.node].rep == OptRep.INT32) arg = self.g.nodes[d.node].reg;
-        }
-    }
     if (arg >= 0) {
         self.sends_int_arg = true;
         sljit_emit_op2(c, SLJIT_SHL, R3, 0, arg, 0, SLJIT_IMM, 32);
@@ -3897,6 +3938,7 @@ fn void OptCg.emit_call_reg(&self, uint i, OptNode* n, uint pos) {
     a.mov(a.regs, 0, SLJIT_MEM | a.la, k.act_bottom);
     void* declined = sljit_emit_cmp(c, SLJIT_EQUAL, R0, 0, SLJIT_IMM, vm::JIT_CALL_SLOW);
     self.spill_live(i, false, across);
+    if (base_return != null) sljit_set_label(base_return, sljit_emit_label(c));
     OptNode* next = across ? &self.g.nodes[(sz)i + 1] : null;
     if (next == null || next.op != OptOp.CHECK_I32 || next.cc != CHECK_RETURN_I32 || next.reg < 0) {
         // A window consumer or a spilled check needs the boxed result now.

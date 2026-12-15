@@ -39,3 +39,17 @@ function countUp(n, x) {
 var t2 = 0;
 for (var j = 0; j < 6000; j++) t2 += countUp(12, 1);
 print(t2, visits, countUp(12, 2147483640), visits, countUp(12, 0.5), visits, countUp(12, "a"), visits);
+
+// An immediate constant return may avoid a frame. A write on the same
+// branch must still execute for every leaf, including after optimization.
+function constantLeaf(n) {
+    if (n <= 3) return -7;
+    return constantLeaf(n - 1) + constantLeaf(n - 2);
+}
+var leaves = 0;
+function effectLeaf(n) {
+    if (n < 2) { leaves++; return n; }
+    return effectLeaf(n - 1) + effectLeaf(n - 2);
+}
+for (var j = 0; j < 30; j++) { constantLeaf(18); effectLeaf(13); }
+print(constantLeaf(20), effectLeaf(14), leaves);
