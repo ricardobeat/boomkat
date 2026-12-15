@@ -1283,6 +1283,8 @@ fn uint opt_exit_limit(Heap* h) @inline => h.opt.exit_max != 0 ? h.opt.exit_max 
 // body, whose typed loads it does not re-derive (`inlined`).
 fn bool opt_exit_bannable(long reason, bool inlined = false) {
     switch ((OptExit)reason) {
+        // An empty cache can stay empty even after execution. Stop inlining that body on repeats.
+        case COLD: return inlined;
         case SHAPE: case RECEIVER: case SLOW_PATH: case CALLEE: case BOUNDS: case HOLE: case BINDING: case CAPTURE:
             return true;
         case NOT_NUMBER: case NOT_INT32:
