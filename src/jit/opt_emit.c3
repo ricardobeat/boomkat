@@ -997,10 +997,10 @@ fn void OptCg.box_index(&self, uint n) {
     sljit_emit_op2(c, SLJIT_OR, R3, 0, R3, 0, k_int_op(), k_int_w());
 }
 
-// The address in R0 of the element at INT32 node `idx` of the array in R1, as the array slot
+// The address (or value for a load) in R0 of the element at INT32 node `idx` of the array in R1, as the array slot
 // subroutine finds it for a boxed index (Asm.emit_array_slot_body); an index out of range leaves
 // through the slow path. Uses R2 and R3; returns the index register.
-fn int OptCg.array_slot(&self, uint idx) {
+fn int OptCg.array_slot(&self, uint idx, bool load = false) {
     void* c = self.a.c;
     Layout* l = self.a.lay;
     int x = self.int_reg(idx, R3);
@@ -1010,9 +1010,14 @@ fn int OptCg.array_slot(&self, uint idx) {
     // The dense part follows the property values.
     sljit_emit_op1(c, SLJIT_MOV_U32, R2, 0, SLJIT_MEM | R1, l.obj_prop_capacity);
     sljit_emit_op2(c, SLJIT_ADD, R2, 0, R2, 0, x, 0);
-    sljit_emit_op2(c, SLJIT_SHL, R2, 0, R2, 0, SLJIT_IMM, 3);
     sljit_emit_op1(c, SLJIT_MOV, R0, 0, SLJIT_MEM | R1, l.obj_props);
-    sljit_emit_op2(c, SLJIT_ADD, R0, 0, R0, 0, R2, 0);
+    if (load) {
+        // Fold the scale and address addition into the indexed load.
+        sljit_emit_op1(c, SLJIT_MOV, R0, 0, mem_index(R0, R2), 3);
+    } else {
+        sljit_emit_op2(c, SLJIT_SHL, R2, 0, R2, 0, SLJIT_IMM, 3);
+        sljit_emit_op2(c, SLJIT_ADD, R0, 0, R0, 0, R2, 0);
+    }
     return x;
 }
 
@@ -1106,8 +1111,7 @@ fn void OptCg.emit_load_elem(&self, uint i, OptNode* n) {
         }
         other = a.array_or_typed(0);
     }
-    int x = self.array_slot(n.a);
-    sljit_emit_op1(c, SLJIT_MOV, R0, 0, SLJIT_MEM | R0, 0);
+    int x = self.array_slot(n.a, true);
     // An `undefined` leaves unless it is an element of a packed array.
     void* value = sljit_emit_cmp(c, SLJIT_NOT_EQUAL, R0, 0, SLJIT_IMM, K_UNDEF);
     sljit_emit_op1(c, SLJIT_MOV_U32, R2, 0, SLJIT_MEM | R1, a.lay.obj_gc);
