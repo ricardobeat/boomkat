@@ -2107,10 +2107,11 @@ fn bool OptBuild.get_field(&self) {
     return true;
 }
 
-// The watched binding of the own data property entry `ic` names, read from the constant object in
-// register `r` (not GETTHISC's receiver) when it has the entry's shape and the property holds an
-// object: folded as a global binding is (fold_binding), so that a namespace path such as `A.B.C`
-// reads as a constant. NO_NODE for anything else.
+// The binding of the own data property entry `ic` names, read from the constant object in register
+// `r` (not GETTHISC's receiver) when it has the entry's shape: folded as a global binding is
+// (fold_binding), so that a namespace path such as `A.B.C` or an enumeration's `Direction.FORWARD`
+// reads as a constant. An object is watched; a number is guarded, unless the guard failed there
+// before (OptExit.BINDING bans the site's fold). NO_NODE for anything else.
 fn uint OptBuild.const_field(&self, uint r, hobject::ICEntry* ic) {
     if (self.w.op == Opcode.GETTHISC || ic.has_proto || self.w.a >= self.nregs || !self.const_object(r)) return NO_NODE;
     TVal v = { .bits = (ulong)self.g.nodes[self.cur[r].node].imm };
@@ -2119,7 +2120,8 @@ fn uint OptBuild.const_field(&self, uint r, hobject::ICEntry* ic) {
     if (!hobject::plain_property_object(o) || o.in_dict_mode(h) || o.shape_id != ic.shape_id || ic.prop_idx >= o.prop_count) return NO_NODE;
     if (o.get_prop_flags(ic.prop_idx, h).is_accessor) return NO_NODE;
     uint k = self.binding_entry(o, &o.prop_values()[ic.prop_idx], true);
-    return k != NO_NODE && self.g.bindings[k].watch ? k : NO_NODE;
+    if (k == NO_NODE || self.g.bindings[k].watch) return k;
+    return opt_site_banned(self.f, self.cur_f(), self.next_pc - 1, true) ? NO_NODE : k;
 }
 
 // The watched binding of the data property `key` that the object being built in VALUE node `node`
@@ -2468,8 +2470,18 @@ fn bool OptBuild.put_field(&self) {
     }
     // The field of any receiver may be the one written; this one now reads back the value.
     self.drop_key(key);
+    self.forget_stored_bindings();
     if (self.cur[rv].node != NO_NODE) self.note_field(key, self.copied(rnode), recv, self.cur[rv].node);
     return true;
+}
+
+// A field store may overwrite the slot of a binding a guard proved (const_field's number), which no
+// watch covers: its fact goes. A holder whose bindings code watches, as the global object's are,
+// takes no cached store (hobject::ic_fill_put_own).
+fn void OptBuild.forget_stored_bindings(&self) {
+    foreach (k, &b : self.g.bindings) {
+        if (!b.watch && b.holder != OPT_NO_HOLDER && !self.g.holders[b.holder].obj.gc.bindings_watched) self.fact_bindings &= ~(1UL << k);
+    }
 }
 
 // PUTTHISC of an inlined constructor that adds its key to the object the inline allocated, held in

@@ -58,3 +58,16 @@ print(hot(makeSwap));
 delete G.W.prototype.initialize;
 G.W.prototype.initialize = function (x) { this.x = 1; };
 print(makeW(9), makeSwap(9), hot(makeW), hot(makeSwap));
+
+// A number is guarded, not watched: a changed enumeration value fails the guard, and a counter
+// that changes at every call stops being folded at its site.
+var Dir = { NONE: 0, FORWARD: 1, BACKWARD: 2.5 };
+function dirSum(i) { return (i & 1 ? Dir.FORWARD : Dir.NONE) + Dir.BACKWARD; }
+print(hot(dirSum));
+Dir.FORWARD = 7;
+print(dirSum(1), hot(dirSum));
+Dir.BACKWARD = "x";
+print(dirSum(1), dirSum(2));
+var Ctr = { n: 0 };
+function tick(i) { Ctr.n++; return Ctr.n + i; }
+print(hot(tick), hot(tick), Ctr.n);
