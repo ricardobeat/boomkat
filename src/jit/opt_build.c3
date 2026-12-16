@@ -2051,6 +2051,11 @@ fn bool OptBuild.get_field(&self) {
         rnode = self.cur[recv].node;
     }
     void* key = (void*)ic.key.borrow();
+    uint fresh = self.fresh_field(rnode, key);
+    if (fresh != NO_NODE) {
+        self.fold_binding(fresh);
+        return true;
+    }
     uint rkey = self.copied(rnode);
     uint ra = self.w.a;
     // Nothing since an earlier read or write of the field can have changed it: its node is the
@@ -2115,6 +2120,31 @@ fn uint OptBuild.const_field(&self, uint r, hobject::ICEntry* ic) {
     if (o.get_prop_flags(ic.prop_idx, h).is_accessor) return NO_NODE;
     uint k = self.binding_entry(o, &o.prop_values()[ic.prop_idx], true);
     return k != NO_NODE && self.g.bindings[k].watch ? k : NO_NODE;
+}
+
+// The watched binding of the data property `key` that the object being built in VALUE node `node`
+// (OptBuild.note_fresh) inherits from the prototype its constructor gives it (NEW_OBJECT key): the
+// object's own keys are those added so far, and the prototype's slot is watched as
+// watched_method's owner is. NO_NODE for anything else.
+fn uint OptBuild.fresh_field(&self, uint node, void* key) {
+    if (node == NO_NODE || self.w.a >= self.nregs) return NO_NODE;
+    node = self.copied(node);
+    HObject* proto = (HObject*)self.g.nodes[node].key;
+    if (self.g.nodes[node].op != OptOp.NEW_OBJECT || proto == null) return NO_NODE;
+    Heap* h = self.h;
+    for (uint k = 0; k < self.fresh_n; k++) {
+        if (self.fresh[k].node != node) continue;
+        for (hobject::Shape* sh = h.get_shape(self.fresh[k].shape); sh != null; sh = sh.parent_shape) {
+            hobject::ShapeProperty* sp = sh.props();
+            for (uint j = 0; j < sh.own_count; j++) if (sp[j].key.borrow() == key) return NO_NODE;
+        }
+        if (!hobject::plain_property_object(proto) || proto.in_dict_mode(h)) return NO_NODE;
+        int idx = proto.find_prop_idx(key, h);
+        if (idx < 0 || proto.get_prop_flags((uint)idx, h).is_accessor) return NO_NODE;
+        uint b = self.binding_entry(proto, &proto.prop_values()[idx], true);
+        return b != NO_NODE && self.g.bindings[b].watch ? b : NO_NODE;
+    }
+    return NO_NODE;
 }
 
 // The binding of the function an exact inherited read finds in its owner's slot, watched so that
