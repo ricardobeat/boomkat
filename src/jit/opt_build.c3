@@ -2032,6 +2032,11 @@ fn bool OptBuild.get_field(&self) {
     hobject::ICEntry* ic = self.own_field(true);
     if (ic == null) return self.generic();
     uint recv = self.field_receiver();
+    uint k = self.const_field(recv, ic);
+    if (k != NO_NODE) {
+        self.fold_binding(k);
+        return true;
+    }
     uint rnode = NO_NODE;
     if (self.w.op != Opcode.GETTHISC) {
         if (self.holds_value(recv)) {
@@ -2095,6 +2100,21 @@ fn bool OptBuild.get_field(&self) {
     if (self.g.nodes[n].rep != OptRep.NONE && (rkey != NO_NODE || recv != ra)) self.note_field(key, rkey, recv, n);
     if (watched != NO_NODE) self.fold_binding(watched);
     return true;
+}
+
+// The watched binding of the own data property entry `ic` names, read from the constant object in
+// register `r` (not GETTHISC's receiver) when it has the entry's shape and the property holds an
+// object: folded as a global binding is (fold_binding), so that a namespace path such as `A.B.C`
+// reads as a constant. NO_NODE for anything else.
+fn uint OptBuild.const_field(&self, uint r, hobject::ICEntry* ic) {
+    if (self.w.op == Opcode.GETTHISC || ic.has_proto || self.w.a >= self.nregs || !self.const_object(r)) return NO_NODE;
+    TVal v = { .bits = (ulong)self.g.nodes[self.cur[r].node].imm };
+    HObject* o = (HObject*)v.get_heapptr();
+    Heap* h = self.h;
+    if (!hobject::plain_property_object(o) || o.in_dict_mode(h) || o.shape_id != ic.shape_id || ic.prop_idx >= o.prop_count) return NO_NODE;
+    if (o.get_prop_flags(ic.prop_idx, h).is_accessor) return NO_NODE;
+    uint k = self.binding_entry(o, &o.prop_values()[ic.prop_idx], true);
+    return k != NO_NODE && self.g.bindings[k].watch ? k : NO_NODE;
 }
 
 // The binding of the function an exact inherited read finds in its owner's slot, watched so that
