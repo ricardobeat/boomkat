@@ -1209,25 +1209,34 @@ fn long opt_exit(Dispatch* ds, OptCode* oc, long reason) {
     return 0;
 }
 
-// A shape or receiver exit at the read at word `pc` of `f` (GETPROPC, GETPROPC_CACHED), whose
-// register 0 is register `base` of the frame: true when a rebuild reads the receiver. One that
-// inherits the property where the entry has it own, or has it own where the entry inherits it,
-// joins the entry's prototype-read set (vm::ic_note_proto_read); one with another own shape joins
-// the entry's own shapes when the baseline runs the read, while they have room.
-fn bool opt_learn_receiver(Dispatch* ds, CompiledFunction* f, uint pc, uint base = 0) {
+// A shape or receiver exit at the field access at word `pc` of `f` (GETPROPC, GETPROPC_CACHED,
+// PUTPROPC, GETTHISC, PUTTHISC), whose register 0 is register `base` of the frame: true when a
+// rebuild reads the receiver. A read that inherits the property where the entry has it own, or has
+// it own where the entry inherits it, joins the entry's prototype-read set (vm::ic_note_proto_read);
+// one with another own shape, read or written, joins the entry's own shapes (set_poly) when the
+// baseline runs the access, while they have room. `this` is the activation's binding, which an
+// inlined callee holds in a window register instead (OptBuild.field_receiver): `inlined` skips it,
+// leaving GETTHISC/PUTTHISC of an inlined body to the existing ban.
+fn bool opt_learn_receiver(Dispatch* ds, CompiledFunction* f, uint pc, uint base = 0, bool inlined = false) {
     if (f.ic_entries == null) return false;
     DecodedBytecode d = bytecode::decode_bytecode(f.code, f.code_count, pc);
-    if (!d.valid || (d.insn.op != Opcode.GETPROPC && d.insn.op != Opcode.GETPROPC_CACHED)) return false;
-    TVal* recv = ds.regs_base + base + d.insn.b;
+    if (!d.valid) return false;
+    Opcode op = d.insn.op;
+    bool this_recv = !inlined && (op == Opcode.GETTHISC || op == Opcode.PUTTHISC);
+    if (op != Opcode.GETPROPC && op != Opcode.GETPROPC_CACHED && op != Opcode.PUTPROPC && !this_recv) return false;
+    bool write = op == Opcode.PUTPROPC || op == Opcode.PUTTHISC;
+    TVal* recv = this_recv ? &ds.act.this_binding : ds.regs_base + base + (op == Opcode.PUTPROPC ? d.insn.a : d.insn.b);
     if (!recv.is_object()) return false;
     HObject* hobj = (HObject*)recv.get_heapptr();
     hobject::ICEntry* ic = &((hobject::ICEntry*)f.ic_entries)[d.payload_pc];
-    if (vm::ic_note_proto_read(ds.heap, ic, hobj)) return true;
+    if (!write && vm::ic_note_proto_read(ds.heap, ic, hobj)) return true;
     void* key = (void*)ic.key.borrow();
     if (key == null || ic.has_proto || (ic.chain_len != 0 && ic.chain_len != hobject::IC_CHAIN_POLY)) return false;
     if (!hobject::plain_property_object(hobj) || hobj.in_dict_mode(ds.heap)) return false;
     int idx = hobj.find_prop_idx(key, ds.heap);
-    if (idx < 0 || hobj.get_prop_flags((uint)idx, ds.heap).is_accessor) return false;
+    if (idx < 0) return false;
+    hobject::PropFlags flags = hobj.get_prop_flags((uint)idx, ds.heap);
+    if (flags.is_accessor || (write && !flags.writable)) return false;
     OptPoly p;
     return field_shapes(ic, &p) && p.count < OPT_POLY_MAX;
 }
@@ -1522,7 +1531,7 @@ fn void* opt_inline_exit(Dispatch* ds, OptCode* oc, long reason, OptInlineExit* 
     // A receiver the callee's read lacked teaches its entry, which every caller shares, as at a
     // site of the function's own (the exit stored the registers the callee's frame holds).
     if ((reason == OptExit.SHAPE.ordinal || reason == OptExit.RECEIVER.ordinal)
-        && opt_learn_receiver(ds, callee, site.pc, site.frames[site.depth - 1].base)) {
+        && opt_learn_receiver(ds, callee, site.pc, site.frames[site.depth - 1].base, true)) {
         opt_relearn(h, oc);
         return vm::jit_inline_materialize(ds, site);
     }
