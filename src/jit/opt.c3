@@ -1514,7 +1514,7 @@ fn void* opt_inline_exit(Dispatch* ds, OptCode* oc, long reason, OptInlineExit* 
         overflowed = (ic.feedback & hobject::FB_OVF) == 0;
         ic.feedback |= hobject::FB_OVF;
     }
-    if (reason == OptExit.UNPROFILED.ordinal || overflowed) {
+    if (reason == OptExit.UNPROFILED.ordinal || reason == OptExit.WATCH.ordinal || overflowed) {
         opt_relearn(h, oc);
         return vm::jit_inline_materialize(ds, site);
     }
