@@ -1155,11 +1155,16 @@ fn void opt_free(Heap* h, CompiledFunction* f) {
 fn long opt_exit(Dispatch* ds, OptCode* oc, long reason) {
     Heap* h = ds.heap;
     h.opt.exits[reason]++;
-    // An overflow of the int32 range is what the next compile specializes on.
+    // An overflow of the int32 range is what the next compile specializes on (OptBuild lowers the
+    // node FLOAT64 once FB_OVF is set). New feedback at the site rebuilds it at once, as an
+    // unprofiled site does, instead of taking the same overflow up to OPT_EXIT_MAX times first.
+    bool overflowed = false;
     if (reason == OptExit.OVERFLOW.ordinal && oc.f.ic_entries != null) {
         uint at = (uint)(ds.curr_pc - ds.code_base);
         if (oc.f.code[at].op == Opcode.WIDE) at++;
-        ((hobject::ICEntry*)oc.f.ic_entries)[at].feedback |= hobject::FB_OVF;
+        hobject::ICEntry* ic = &((hobject::ICEntry*)oc.f.ic_entries)[at];
+        overflowed = (ic.feedback & hobject::FB_OVF) == 0;
+        ic.feedback |= hobject::FB_OVF;
     }
     // A failed type guard: record the operand classes the instruction met, as the baseline would
     // have off its integer path, so that the rebuild lowers it for them instead of guarding again.
@@ -1168,7 +1173,7 @@ fn long opt_exit(Dispatch* ds, OptCode* oc, long reason) {
         && opt_note_operands(ds, oc.f, (uint)(ds.curr_pc - ds.code_base), reason);
     if (reason == OptExit.SLOW_PATH.ordinal && oc.f.ic_entries != null) widened = widened || opt_note_string_elem(ds, oc.f, (uint)(ds.curr_pc - ds.code_base));
     if (reason == OptExit.INTERRUPT.ordinal) return 0;
-    if (reason == OptExit.UNPROFILED.ordinal || reason == OptExit.WATCH.ordinal || widened) {
+    if (reason == OptExit.UNPROFILED.ordinal || reason == OptExit.WATCH.ordinal || widened || overflowed) {
         opt_relearn(h, oc);
         return 0;
     }
@@ -1494,10 +1499,13 @@ fn void* opt_inline_exit(Dispatch* ds, OptCode* oc, long reason, OptInlineExit* 
     h.opt.exits[reason]++;
     h.opt.inline_exits++;
     CompiledFunction* callee = site.frames[site.depth - 1].callee;
+    bool overflowed = false;
     if (reason == OptExit.OVERFLOW.ordinal && callee.ic_entries != null) {
-        ((hobject::ICEntry*)callee.ic_entries)[site.pc].feedback |= hobject::FB_OVF;
+        hobject::ICEntry* ic = &((hobject::ICEntry*)callee.ic_entries)[site.pc];
+        overflowed = (ic.feedback & hobject::FB_OVF) == 0;
+        ic.feedback |= hobject::FB_OVF;
     }
-    if (reason == OptExit.UNPROFILED.ordinal) {
+    if (reason == OptExit.UNPROFILED.ordinal || overflowed) {
         opt_relearn(h, oc);
         return vm::jit_inline_materialize(ds, site);
     }
