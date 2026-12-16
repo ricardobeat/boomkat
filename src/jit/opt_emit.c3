@@ -80,6 +80,9 @@ struct OptCg {
     OptPools pools;
     void*[] labels;
     void*[] osr_labels;
+    // The body label of each block: labels[pos] after the loop-entry guards, where a back edge
+    // enters (opt_loop.c3).
+    void*[] body_labels;
     List{OptGoto} gotos;
     List{OptExitRef} exits;
     List{OptTaken} taken;
@@ -105,6 +108,7 @@ fn void OptCg.free(&self) {
     self.polls.free();
     mem::free(self.labels);
     mem::free(self.osr_labels);
+    mem::free(self.body_labels);
 }
 
 fn void* OptCg.c(&self) @inline => self.a.c;
@@ -637,7 +641,7 @@ fn void OptCg.transfer(&self, uint pos, uint target, bool may_fall) {
     void* c = self.a.c;
     if (target <= pos) {
         self.emit_poll(target);
-        sljit_set_label(sljit_emit_jump(c, SLJIT_JUMP), self.labels[target]);
+        sljit_set_label(sljit_emit_jump(c, SLJIT_JUMP), self.body_labels[target]);
     } else if (!(may_fall && target == pos + 1)) {
         self.gotos.push({ .jump = sljit_emit_jump(c, SLJIT_JUMP), .block = target });
     }
@@ -647,6 +651,99 @@ fn void OptCg.emit_edge(&self, uint pos, uint e, bool may_fall) {
     OptBlock* blk = &self.g.blocks[pos];
     self.emit_moves(blk, e);
     self.transfer(pos, blk.succ[e], may_fall);
+}
+
+// Check the guards of loop header `blk` once, at the header's entry (the label a forward edge
+// enters; a back edge goes to the body label after it): each receiver register holds a dense
+// array or an object of the expected shape, and, unless the loop will not run at all, each bounded
+// access's indices, from its lowest on entry to its highest, are within its array's dense storage. A failure leaves for the baseline
+// code at the header. An OSR entry into block `osr` of the loop proves them as well, once it has
+// loaded the values they read, and fails into the baseline code at that block. Uses R0 to R4 only
+// (the allocated registers start at R5).
+fn void OptCg.emit_loop_guards(&self, OptBlock* blk, OptBlock* osr = null) {
+    Asm* a = self.a;
+    void* c = a.c;
+    Layout* l = a.lay;
+    long mask = l.class_mask;
+    $if features::PROXY:
+        mask |= l.proxy_mask;
+    $endif
+    a.call.len = 0;
+    OptLoopGuard* first = null;
+    for (uint k = 0; k < blk.guard_count; k++) {
+        OptLoopGuard* lg = &self.g.loop_guards[(sz)(blk.guard_first + k)];
+        if (lg.bounds) {
+            if (first == null) first = lg;
+            continue;
+        }
+        if (lg.reg == OPT_LOOP_THIS) {
+            a.load_this(R0);
+        } else {
+            a.load(R0, lg.reg);
+        }
+        a.unbox_object(R1, R0);
+        if (lg.elem != 0) {
+            long m = mask;
+            if (lg.elem >= ELEM_ARRAY_STORE) m |= l.indexed_named_mask;
+            sljit_emit_op1(c, SLJIT_MOV_U32, R2, 0, SLJIT_MEM | R1, 0);
+            sljit_emit_op2(c, SLJIT_AND, R2, 0, R2, 0, SLJIT_IMM, m);
+            a.call.add(sljit_emit_cmp(c, SLJIT_NOT_EQUAL, R2, 0, SLJIT_IMM, l.class_array));
+        }
+        if (lg.shape != heap::SHAPE_NONE) {
+            // A proxy's shape may match an ordinary object's; the access trusts its slot.
+            if (lg.plain) {
+                self.guard_plain(R1);
+            } else {
+                a.guard_not_proxy(R1, R2);
+            }
+            self.guard_shape(R1, lg.shape);
+        }
+    }
+    if (first != null) {
+        // The bound, in R4.
+        if (first.bound_node == NO_NODE) {
+            a.load(R0, first.bound_reg);
+            a.unbox_object(R1, R0);
+            sljit_emit_op1(c, SLJIT_MOV_U32, R2, 0, SLJIT_MEM | R1, 0);
+            sljit_emit_op2(c, SLJIT_AND, R2, 0, R2, 0, SLJIT_IMM, mask);
+            a.call.add(sljit_emit_cmp(c, SLJIT_NOT_EQUAL, R2, 0, SLJIT_IMM, l.class_array));
+            sljit_emit_op1(c, SLJIT_MOV_U32, R4, 0, SLJIT_MEM | R1, l.obj_array_len);
+        } else {
+            sljit_emit_op1(c, SLJIT_MOV_U32, R4, 0, self.int_reg(first.bound_node, R0), 0);
+        }
+        // A loop that will not run reads nothing: its accesses need no bounds (nor a bound that
+        // is negative, which the unsigned sums below would not take).
+        int iv = self.int_reg(first.iv, R0);
+        void* idle = sljit_emit_cmp(c, (first.bound_le ? SLJIT_SIG_GREATER : SLJIT_SIG_GREATER_EQUAL) | SLJIT_32, iv, 0, R4, 0);
+        for (uint k = 0; k < blk.guard_count; k++) {
+            OptLoopGuard* lg = &self.g.loop_guards[(sz)(blk.guard_first + k)];
+            if (!lg.bounds) continue;
+            // The highest index the accesses can see, in R3: bound + index on entry - offset.
+            // Index phis are non-negative, so the 32-bit value widens unsigned.
+            int ip = self.int_reg(lg.index_phi, R0);
+            a.call.add(sljit_emit_cmp(c, SLJIT_SIG_LESS | SLJIT_32, ip, 0, SLJIT_IMM, 0));
+            sljit_emit_op1(c, SLJIT_MOV_U32, R3, 0, ip, 0);
+            // The lowest index, index on entry + low, must not be negative.
+            if (lg.low < 0) a.call.add(sljit_emit_cmp(c, SLJIT_SIG_LESS, R3, 0, SLJIT_IMM, -lg.low));
+            sljit_emit_op2(c, SLJIT_ADD, R3, 0, R3, 0, R4, 0);
+            if (lg.bound_offset != 0) sljit_emit_op2(c, SLJIT_SUB, R3, 0, R3, 0, SLJIT_IMM, lg.bound_offset);
+            a.load(R0, lg.reg);
+            a.unbox_object(R1, R0);
+            sljit_emit_op1(c, SLJIT_MOV_U32, R2, 0, SLJIT_MEM | R1, l.obj_array_size);
+            // Unsigned, so an index the offset makes negative fails too.
+            a.call.add(sljit_emit_cmp(c, SLJIT_GREATER_EQUAL, R3, 0, R2, 0));
+        }
+        sljit_set_label(idle, sljit_emit_label(c));
+    }
+    if (osr != null) {
+        // The window holds every value an OSR entry has loaded.
+        self.exit_calls_clean(osr.pc, OptExit.ENTRY);
+        return;
+    }
+    for (uint k = 0; k < a.call.len; k++) {
+        self.exit_clean_dirty(a.call.at[k], blk.pc, blk.entry_first, blk.entry_count, OptExit.ENTRY);
+    }
+    a.call.len = 0;
 }
 
 // Record a taken edge to leave from the jumps in `jumps`, out of line when it
@@ -702,6 +799,9 @@ fn void OptCg.emit_osr_entries(&self, void* to_base) {
                 self.a.load_number(n.reg, d.reg);
                 self.exit_calls_clean(blk.pc, OptExit.NOT_NUMBER);
             }
+        }
+        foreach (og : self.g.osr_guards) {
+            if (og.block == pos) self.emit_loop_guards(&self.g.blocks[og.header], blk);
         }
         self.gotos.push({ .jump = sljit_emit_jump(c, SLJIT_JUMP), .block = pos });
     }
@@ -1001,13 +1101,15 @@ fn void OptCg.box_index(&self, uint n) {
 // The address (or value for a load) in R0 of the element at INT32 node `idx` of the array in R1, as the array slot
 // subroutine finds it for a boxed index (Asm.emit_array_slot_body); an index out of range leaves
 // through the slow path. Uses R2 and R3; returns the index register.
-fn int OptCg.array_slot(&self, uint idx, bool load = false) {
+fn int OptCg.array_slot(&self, uint idx, bool load = false, bool in_bounds = false) {
     void* c = self.a.c;
     Layout* l = self.a.lay;
     int x = self.int_reg(idx, R3);
-    sljit_emit_op1(c, SLJIT_MOV_U32, R2, 0, SLJIT_MEM | R1, l.obj_array_size);
-    // Unsigned, so a negative index fails too.
-    self.a.call.add(sljit_emit_cmp(c, SLJIT_GREATER_EQUAL, x, 0, R2, 0));
+    if (!in_bounds) {
+        sljit_emit_op1(c, SLJIT_MOV_U32, R2, 0, SLJIT_MEM | R1, l.obj_array_size);
+        // Unsigned, so a negative index fails too.
+        self.a.call.add(sljit_emit_cmp(c, SLJIT_GREATER_EQUAL, x, 0, R2, 0));
+    }
     // The dense part follows the property values.
     sljit_emit_op1(c, SLJIT_MOV_U32, R2, 0, SLJIT_MEM | R1, l.obj_prop_capacity);
     sljit_emit_op2(c, SLJIT_ADD, R2, 0, R2, 0, x, 0);
@@ -1112,7 +1214,7 @@ fn void OptCg.emit_load_elem(&self, uint i, OptNode* n) {
         }
         other = a.array_or_typed(0);
     }
-    int x = self.array_slot(n.a, true);
+    int x = self.array_slot(n.a, true, (n.cc & ELEM_IN_BOUNDS) != 0);
     // A numeric load's type check already rejects undefined, including the
     // hole sentinel. Baseline resolves inherited elements on that exit.
     if (n.rep == OptRep.NONE || n.rep == OptRep.VALUE) {
@@ -1924,7 +2026,7 @@ fn void OptCg.emit_store_elem(&self, uint i, OptNode* n) {
         }
         other = a.array_or_typed(a.lay.indexed_named_mask);
     }
-    self.array_slot(n.a);
+    self.array_slot(n.a, false, (n.cc & ELEM_IN_BOUNDS) != 0);
     a.call.add(sljit_emit_cmp(c, SLJIT_EQUAL, SLJIT_MEM | R0, 0, SLJIT_IMM, K_UNDEF));
     self.value_to(n.b, R2);
     Jumps counted;
@@ -1977,7 +2079,7 @@ fn void OptCg.emit_store_elem_window(&self, uint i, OptNode* n) {
         self.typed_kind(a.lay.indexed_named_mask, &flags, &unseen);
         other = a.array_or_typed(a.lay.indexed_named_mask);
     }
-    self.array_slot(n.a);
+    self.array_slot(n.a, false, (n.cc & ELEM_IN_BOUNDS) != 0);
     a.call.add(sljit_emit_cmp(c, SLJIT_EQUAL, SLJIT_MEM | R0, 0, SLJIT_IMM, K_UNDEF));
     a.load(R2, a.w.c);
     a.call.add(sljit_emit_cmp(c, SLJIT_EQUAL, R2, 0, SLJIT_IMM, K_UNDEF));
@@ -4273,6 +4375,9 @@ fn BaselineCode* opt_emit(Heap* h, CompiledFunction* f, OptGraph* g, OptCode* oc
     foreach (&nd : g.nodes) {
         if (nd.op == OptOp.LOAD_FIELD || nd.op == OptOp.STORE_FIELD) fields += g.polys[(sz)(nd.poly - 1)].count;
     }
+    foreach (&lg : g.loop_guards) {
+        if (lg.shape != heap::SHAPE_NONE) fields += 1;
+    }
     if (fields != 0) {
         oc.cells = h.alloc_func(h.heap_udata, fields * uint::size);
         if (oc.cells == null) return null;
@@ -4284,6 +4389,7 @@ fn BaselineCode* opt_emit(Heap* h, CompiledFunction* f, OptGraph* g, OptCode* oc
     void* after_arg = null;
     cg.labels = mem::new_array(void*, blocks);
     cg.osr_labels = mem::new_array(void*, blocks);
+    cg.body_labels = mem::new_array(void*, blocks);
     // Where each node's code starts, and the end of the last (--jit-dump-feedback).
     void*[] node_labels;
     if (h.jit_stats.dump_feedback) node_labels = mem::new_array(void*, g.nodes.len() + 1);
@@ -4292,6 +4398,12 @@ fn BaselineCode* opt_emit(Heap* h, CompiledFunction* f, OptGraph* g, OptCode* oc
         OptBlock* blk = &g.blocks[pos];
         cg.labels[pos] = sljit_emit_label(c);
         if (pos == 0) cg.emit_cap_refs();
+        if (blk.guard_count != 0) {
+            cg.emit_loop_guards(blk);
+            cg.body_labels[pos] = sljit_emit_label(c);
+        } else {
+            cg.body_labels[pos] = cg.labels[pos];
+        }
         for (uint i = blk.first; i < blk.end; i++) {
             if (node_labels.len != 0) node_labels[i] = sljit_emit_label(c);
             cg.emit_node(i, pos);

@@ -5310,6 +5310,7 @@ fn bool OptBuild.compute_edges(&self) {
 fn OptRefuse opt_build_graph(Heap* h, CompiledFunction* f, OptGraph* g, OptBuild* b, Opcode* refused_op, bool no_inline, List{OptJoin}* windowed = null) {
     while (true) {
         OptRefuse why = opt_build_once(h, f, g, b, refused_op, no_inline, windowed);
+        if (why == OptRefuse.NONE) g.plan_loops();
         if (why == OptRefuse.NONE || !b.flat_fail || g.excluded_count == g.excluded_pcs.len) return why;
         g.excluded_pcs[g.excluded_count++] = b.flat_fail_pc;
         b.free();

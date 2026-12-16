@@ -334,6 +334,9 @@ const char CHECK_RETURN_I32 = 2;
 const char ELEM_KNOWN = 1;
 // LOAD_ELEM cc: the read has met a string, whose unit it reads too (OptCg.string_elem).
 const char ELEM_STRING = 2;
+// LOAD_ELEM and STORE_ELEM cc: an enclosing loop checked at its entry that the receiver's
+// array storage is longer than the loop bound, so the bounds test of the access is redundant.
+const char ELEM_IN_BOUNDS = 4;
 // What element accesses proved of a register's object (OptBuild.fact_elem): an array, and an
 // array without indexed named properties, which a store needs.
 const char ELEM_ARRAY = 1;
@@ -506,6 +509,46 @@ struct OptBlock {
     uint fact_count;
     ulong bindings;
     ulong captures;
+    // The guards [guard_first, guard_first + guard_count) in OptGraph.loop_guards that the code
+    // proves at the header, once before the loop, before the header's body (opt_loop.c3).
+    uint guard_first;
+    uint guard_count;
+}
+
+// A check the code of a loop header makes once at its entry, on the window value in register `reg`:
+// that it holds a dense array (`elem`: ELEM_ARRAY, or ELEM_ARRAY_STORE for a receiver that indexed
+// named properties would shadow), and with `bounds` that every index an access of it can see in
+// the loop is within the array's dense storage.
+// OptLoopGuard.reg for the function's `this` (distinct from NO_NODE).
+const uint OPT_LOOP_THIS = uint::max - 1;
+
+// An OSR entry into block `block` of the loop whose header `header` has guards.
+struct OptOsrGuard {
+    uint block;
+    uint header;
+}
+
+struct OptLoopGuard {
+    uint reg;
+    char elem;
+    bool bounds;
+    // The bound: array length of window receiver `bound_reg` when `bound_node` is NO_NODE, else
+    // the INT32 node `bound_node`. The highest index the access can see is
+    // bound + index_phi's value on entry - bound_offset; it must be below the storage size.
+    // The loop runs while induction variable `iv` is below the bound (at most it with `bound_le`);
+    // a loop that will not run needs no bounds.
+    uint bound_reg;
+    uint bound_node;
+    uint index_phi;
+    long bound_offset;
+    // The lowest index the access can see is index_phi's value on entry + `low`; it must not be
+    // negative.
+    long low;
+    uint iv;
+    bool bound_le;
+    // A field receiver's shape (SHAPE_NONE for none), plain as well when `plain`.
+    uint shape;
+    bool plain;
 }
 
 // The register (OPT_THIS: `this`) whose object a loop's code assumes of the shape `shape` (unless
@@ -644,6 +687,8 @@ struct OptGraph {
     List{OptBinding} bindings;
     List{OptCapture} captures;
     List{OptEntryFact} entry_facts;
+    List{OptLoopGuard} loop_guards;
+    List{OptOsrGuard} osr_guards;
     // Heap.folded_epoch and OptPolicy.watch_epoch when the graph was built.
     uint folded_epoch;
     uint watch_epoch;
@@ -662,6 +707,8 @@ fn void OptGraph.init(&self) {
     self.bindings.init(mem);
     self.captures.init(mem);
     self.entry_facts.init(mem);
+    self.loop_guards.init(mem);
+    self.osr_guards.init(mem);
     self.polys.init(mem);
     self.callees.init(mem);
     self.nodes.init(mem);
@@ -679,6 +726,8 @@ fn void OptGraph.clear(&self) {
     self.bindings.clear();
     self.captures.clear();
     self.entry_facts.clear();
+    self.loop_guards.clear();
+    self.osr_guards.clear();
     self.polys.clear();
     self.callees.clear();
     self.nodes.clear();
@@ -695,6 +744,8 @@ fn void OptGraph.free(&self) {
     self.bindings.free();
     self.captures.free();
     self.entry_facts.free();
+    self.loop_guards.free();
+    self.osr_guards.free();
     self.polys.free();
     self.callees.free();
     self.nodes.free();
