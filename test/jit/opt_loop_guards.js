@@ -145,4 +145,23 @@ var la = new Array(20000).fill(0), lb = new Array(20000).fill(5);
 for (var q = 0; q < 3000; q++) copyLong([0, 0], [1, 2], 2);
 out.push(copyLong(la, lb, 20000), copyLong([0], lb, 20000));
 
+// An induction increment bounded by a constant compare cannot leave int32 range and skips its own
+// overflow check; a bound close enough to INT32_MAX that the increment itself could still overflow
+// keeps it, so the value correctly widens to a double past the boundary.
+function countToConst() {
+  var i = 0;
+  for (; i < 1000; i++) {}
+  return i;
+}
+for (var q = 0; q < 3000; q++) countToConst();
+out.push(countToConst());
+
+function overflowAtBound() {
+  var i = 2147483644;
+  for (; i < 2147483647; i += 2) {}
+  return i;
+}
+for (var q = 0; q < 3000; q++) overflowAtBound();
+out.push(overflowAtBound());
+
 print(out.join(" "));

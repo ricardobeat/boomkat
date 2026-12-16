@@ -243,6 +243,26 @@ fn uint opt_phi_delta(OptGraph* g, uint phi, uint h, uint nblocks, bool* member,
     return (uint)delta;
 }
 
+// Mark every back-edge increment of induction phi `iv` (ADD_I32(iv, positive constant), found by
+// `opt_phi_delta`) so it skips its own OVERFLOW exit (OptCg.emit_addsub, `n.cc != 0`): the same
+// flag as a `|0`-truncated add, since a sum proven never to leave int32 range is identical either
+// way.
+fn void opt_mark_iv_overflow_safe(OptGraph* g, uint iv, uint h, uint nblocks, bool* member) {
+    for (uint p = 0; p < nblocks; p++) {
+        if (!member[p]) continue;
+        OptBlock* pb = &g.blocks[p];
+        for (uint e = 0; e < pb.succ_count; e++) {
+            if (pb.succ[e] != h) continue;
+            for (uint k = 0; k < pb.move_count[e]; k++) {
+                OptMove m = g.moves[(sz)(pb.move_first[e] + k)];
+                if (m.dst != iv) continue;
+                uint up = g.copied(m.src);
+                if (up != NO_NODE && g.nodes[up].op == OptOp.ADD_I32) g.nodes[up].cc = 1;
+            }
+        }
+    }
+}
+
 // Whether `phi` in header `h` is loop-invariant: every back edge moves it from itself.
 fn bool opt_loop_invariant_phi(OptGraph* g, uint phi, uint h, uint nblocks, bool* member) {
     bool seen_back = false;
@@ -504,6 +524,16 @@ fn void OptGraph.plan_loop(&self, uint h, uint[] block_of, bool* member, uint[] 
                         iv = phi;
                         iv_init = init;
                         iv_delta = delta;
+                        // A constant bound proves the increment itself cannot leave int32 range:
+                        // the largest pre-increment value the body still runs on is the bound
+                        // (less one for `<`), and `delta` more of that fits in int32 too.
+                        if (bound.node != NO_NODE && bound.reg == NO_NODE && self.nodes[bound.node].op == OptOp.CONST_I32) {
+                            long limit = self.nodes[bound.node].imm;
+                            long max_pre = bound.cc == 2 ? limit : limit - 1;
+                            if (max_pre + (long)delta <= (long)int::max) {
+                                opt_mark_iv_overflow_safe(self, phi, h, nblocks, member);
+                            }
+                        }
                     }
                 }
             }
