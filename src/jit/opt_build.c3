@@ -1438,7 +1438,7 @@ fn bool OptBuild.fold_global(&self) {
     env::EnvRecord* e = vic.env;
     bool lexical = e.parent != null;
     if ((lexical && (!e.flags.is_declarative || (e.parent.parent != null && !e.flags.is_module))) || vic.prop_flags.is_accessor) return false;
-    uint k = self.binding_entry((HObject*)vic.bindings, vic.slot_ptr, true);
+    uint k = self.binding_entry((HObject*)vic.bindings, vic.slot_ptr, true, true);
     if (lexical && k != NO_NODE && !self.g.bindings[k].watch) return false;
     // Only a watch sees a configurable global deleted or redefined.
     if (k == NO_NODE || (vic.prop_flags.configurable && !self.g.bindings[k].watch)) return false;
@@ -1519,18 +1519,24 @@ fn bool opt_fold_unwatched(TVal v) {
 // The OptGraph.bindings entry for the binding at `slot` of `holder` (none for a value snapshot),
 // added with its holder's when the value is one to fold; NO_NODE when it is not, or when the
 // binding changed before (opt_unfolded). Another object is folded when the binding can be
-// watched (`watchable`, a global's), and while the watches have room.
-fn uint OptBuild.binding_entry(&self, HObject* holder, hobject::PropValue* slot, bool watchable = false) {
+// watched (`watchable`, a global's), and while the watches have room; so is a number with
+// `numbers`, for a holder whose stores are uncached anyway, as the global object's are, that no
+// store cache writes (opt_stored), while half the watches have room. Any other number is guarded.
+fn uint OptBuild.binding_entry(&self, HObject* holder, hobject::PropValue* slot, bool watchable = false, bool numbers = false) {
     Heap* h = self.h;
     TVal v = slot.get();
     if (holder != null && opt_unfolded(&h.opt, slot)) return NO_NODE;
     bool watch = false;
-    if (!opt_fold_unwatched(v)) {
-        if (!watchable || !v.is_object()) return NO_NODE;
+    bool number = numbers && holder != null && v.is_numeric() && !opt_stored(&h.opt, slot);
+    if (!opt_fold_unwatched(v) || number) {
+        if (!watchable || !(v.is_object() || number)) return NO_NODE;
         uint watches = h.opt.watch_count;
         foreach (&b : self.g.bindings) if (b.watch) watches++;
-        if (watches >= OPT_WATCH_MAX) return NO_NODE;
-        watch = true;
+        // Numbers leave half the watches to objects, which have no guard to fall back on.
+        watch = watches < (number ? OPT_WATCH_MAX / 2 : OPT_WATCH_MAX);
+        if (!watch && !number) return NO_NODE;
+    }
+    if (watch) {
         if (!holder.gc.bindings_watched) {
             opt_watch_holder(h, holder);
             foreach (&x : self.g.holders) if (x.obj == holder) x.gen = h.get_shape(holder.shape_id).generation;

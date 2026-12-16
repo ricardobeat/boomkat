@@ -4604,6 +4604,13 @@ $if $feat(SLJIT):
 $endif
 }
 
+// A store cache was filled for the global binding at `slot` (jit::opt_note_stored).
+fn void Heap.global_store_cached(&self, hobject::PropValue* slot) @inline {
+$if $feat(SLJIT):
+    jit::opt_note_stored(self, slot);
+$endif
+}
+
 // Whether a binding at `idx` of `owner` is watched, so that no cache may store to it.
 fn bool Heap.binding_watched(&self, HObject* owner, uint idx) @inline {
 $if $feat(SLJIT):

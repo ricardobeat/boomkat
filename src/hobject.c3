@@ -4588,6 +4588,7 @@ fn void var_ic_fill(VarICEntry* vic, void* env, void* bindings, uint shape_id,
     if (bindings != null) {
         ((HObject*)bindings).gc.ic_bound = true;
         vic.slot_ptr = vic.slot();
+        if (store_ok) h.global_store_cached(vic.slot_ptr);
         // A watched binding's stores take the full path, which fires the watch.
         if (h.binding_watched((HObject*)bindings, prop_idx)) {
             vic.varref_store_ok = false;

@@ -144,6 +144,8 @@ const uint OPT_BAN_PARAMS = 0xFFFFFFFE;
 const uint OPT_HIT_SLOTS = 8;
 // Global bindings remembered as changing (OptPolicy.unfolded).
 const uint OPT_UNFOLD_MAX = 64;
+// Global binding slots remembered as stored to (OptPolicy.stored); a power of two.
+const uint OPT_STORED_MAX = 256;
 // Bindings watched at once (OptPolicy.watches).
 const uint OPT_WATCH_MAX = 128;
 // Rebuilds that move phis without a machine register to the window before the function is refused.
@@ -300,6 +302,10 @@ struct OptPolicy {
     // reader's. The oldest give way first.
     void*[OPT_UNFOLD_MAX] unfolded;
     uint unfolded_next;
+    // The slots of global bindings a store cache was filled for (hobject::var_ic_fill), by address
+    // (opt_stored_index): a number there is guarded, not watched, since a watch that fires
+    // rebuilds every body that watches. One that another displaced costs a watch that fires once.
+    void*[OPT_STORED_MAX] stored;
     // The watched bindings, and the epoch a firing moves: code holding a watched value compares
     // it after anything that runs code (OPT_GUARD_WATCH).
     OptWatch[OPT_WATCH_MAX] watches;
@@ -1323,6 +1329,12 @@ fn void opt_note_unfold(OptPolicy* p, CompiledFunction* cf, uint pc, Activation*
     if (slot == null || opt_unfolded(p, slot)) return;
     p.unfolded[p.unfolded_next++ % OPT_UNFOLD_MAX] = slot;
 }
+
+fn usz opt_stored_index(void* slot) @inline => ((usz)slot >> 3) & (OPT_STORED_MAX - 1);
+
+fn void opt_note_stored(Heap* h, void* slot) @inline => h.opt.stored[opt_stored_index(slot)] = slot;
+
+fn bool opt_stored(OptPolicy* p, void* slot) => p.stored[opt_stored_index(slot)] == slot;
 
 fn bool opt_unfolded(OptPolicy* p, void* slot) {
     foreach (s : p.unfolded) if (s == slot) return true;
