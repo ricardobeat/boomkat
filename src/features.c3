@@ -1,6 +1,51 @@
 // Compile-time capabilities shared by the builtin registry and value boundaries.
 module boomkat::features;
 
+// Every feature a @feat or $feat checks. A target enables one through
+// project.json "features" or a -D flag.
+$featdef BYTECODE_GENERATOR;
+$featdef BYTECODE_ONLY;
+$featdef CONSOLE;
+$featdef CORE_BUILTINS_ONLY;
+$featdef ENV_STRICT;
+$featdef FRONTEND_STATS;
+$featdef GC_PROFILE;
+$featdef GC_STRESS;
+$featdef GC_VERIFY;
+$featdef HEAP_VERIFY;
+$featdef INTL;
+$featdef INTL_COLLATOR;
+$featdef INTL_FULL;
+$featdef MEMBER_STRICT;
+$featdef NONANBOX;
+$featdef NO_ASYNC_GENERATORS;
+$featdef NO_BIGINT;
+$featdef NO_BUFFERS;
+$featdef NO_COLLECTIONS;
+$featdef NO_INSPECT;
+$featdef NO_INTL_DATE;
+$featdef NO_INTL_NAMES;
+$featdef NO_ITERATOR_HELPERS;
+$featdef NO_JSX;
+$featdef NO_MODULE_LOADING;
+$featdef NO_NORMALIZE;
+$featdef NO_PROXY;
+$featdef NO_REGEXP;
+$featdef NO_SHARED_MEMORY;
+$featdef NO_TYPESCRIPT;
+$featdef NO_WEAKREF;
+$featdef OP_PROFILE;
+$featdef POOL_BYPASS;
+$featdef PRINT;
+$featdef RELEX_STATS;
+$featdef SCAN_POISON;
+$featdef SMALL_VM;
+$featdef STRICT_ONLY;
+$featdef TEMPORAL;
+$featdef TEST262_HELPERS;
+$featdef THREADED_DISPATCH;
+$featdef TRACE_VM;
+
 const bool ITERATOR_HELPERS = !$feat(NO_ITERATOR_HELPERS);
 const bool BIGINT = !$feat(NO_BIGINT);
 const bool WEAKREF = !$feat(NO_WEAKREF);
