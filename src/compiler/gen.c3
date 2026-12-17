@@ -2711,10 +2711,45 @@ fn Val? CompilerContext.gen_delete(&self, uint operand) {
     return { result, false, 0 };
 }
 
+// A spread call evaluates the arguments after its first spread in a small
+// region below the shifted callee, while the spread's elements sit staged above
+// it. Code that runs there (a call, a getter, a coercion) would enter a frame
+// over that staging and clear it. So unless every later argument is a literal
+// or `this`, which run no code, the arguments are built as an array first.
+fn bool CompilerContext.spread_needs_array(&self, uint args) {
+    ast::Ast* tree = &ast::index_state.tree;
+    bool after_spread = false;
+    for (uint i = 0; i < tree.list_len(args); i++) {
+        uint a = tree.list_item(args, i);
+        if (after_spread) {
+            switch (tree.tags.data[a]) {
+                case NUMBER: case STRING: case THIS:
+                case NULL_LIT: case TRUE_LIT: case FALSE_LIT:
+                    break;
+                default:
+                    return true;
+            }
+        }
+        if (tree.tags.data[a] == NodeTag.SPREAD) after_spread = true;
+    }
+    return false;
+}
+
 // Each argument is evaluated into the register after the previous one, from `first_arg`.
 fn ushort? CompilerContext.gen_args(&self, uint args, ushort* callee, Val* last, ushort* spread) {
     ast::Ast* tree = &ast::index_state.tree;
     ushort first_arg = *callee + 2;
+    if (self.spread_needs_array(args)) {
+        // Collect the arguments as an array literal, then forward it into the frame.
+        ushort arr = self.alloc_reg();
+        self.gen_array_elems(args, arr)!;
+        *spread = self.begin_spread_args(callee, &first_arg, 0);
+        self.emit_load_index((uint)*spread, 0);
+        self.emit_abc(Opcode.FWD_ARGS, (uint)first_arg, (uint)*spread, (uint)arr);
+        self.free_reg(arr);
+        *last = { arr, false, 0 };
+        return 0;
+    }
     ushort outer_spread_base = self.spread_eval_base;
     defer self.spread_eval_base = outer_spread_base;
     ushort count = 0;
@@ -2868,6 +2903,14 @@ fn Val? CompilerContext.gen_array(&self, uint n) {
     ushort arr_reg = self.alloc_reg();
     if (self.gen_constant_array(tree, elems, arr_reg)) return { arr_reg, false, 0 };
     if (self.gen_filled_array(tree, elems, arr_reg)!) return { arr_reg, false, 0 };
+    self.gen_array_elems(elems, arr_reg)!;
+    return { arr_reg, false, 0 };
+}
+
+// Create the array in `arr_reg` and append `elems` to it, holes and spreads
+// included.
+fn void? CompilerContext.gen_array_elems(&self, uint elems, ushort arr_reg) {
+    ast::Ast* tree = &ast::index_state.tree;
     uint newarr_pc = self.emit_a_bc(Opcode.NEWARR, (uint)arr_reg, 0);
     uint index = 0;
     ushort idx_reg = REG_NONE;
@@ -2927,7 +2970,6 @@ fn Val? CompilerContext.gen_array(&self, uint n) {
         }
         if (index != init_len) self.emit_a_bc(Opcode.SETALEN, (uint)arr_reg, index);
     }
-    return { arr_reg, false, 0 };
 }
 
 fn void CompilerContext.gen_index_step(&self, ushort idx_reg) {

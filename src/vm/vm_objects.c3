@@ -1259,18 +1259,26 @@ fn TVal? dispatch_objects(Dispatch* ds, Opcode op, TVal* ra, TVal* rb, TVal* rc,
                 }
             }
 
+            if (len >= MAX_CALL_ARGS) {
+                (ds.regs_base + count_reg).set_fastint(0);
+                if (!vm_throw_error(vm, vm.heap.range_err_proto, "too many arguments in spread call",
+                        ds.act, &ds.curr_pc, &ds.needs_restart)) {
+                    return VM_ERROR~;
+                }
+                return (TVal){};
+            }
+            // The frame's num_regs does not cover a forwarded list of any length.
+            if (!ensure_valstack(vm, (uint)(ds.regs_base - vm.valstack) + first_arg_reg + len)) {
+                (ds.regs_base + count_reg).set_fastint(0);
+                return (TVal){};
+            }
+            ds.regs_base = ds.act.bottom;
             hobject::PropValue* dense = src_obj.array_part();
             for (uint i = 0; i < len; i++) {
                 TVal* dest = ds.regs_base + first_arg_reg + i;
                 if (dense != null && i < src_obj.array_size) {
                     vm.heap.copy_slot_to_tval(dest, &dense[i]);
                 } else {
-                    // Past the dense part, so check the property table
-                    TVal idx_val;
-                    idx_val.set_fastint((long)i);
-                    TVal* idx_slot = ds.regs_base + first_arg_reg + i;
-                    // Use the object's indexed access
-                    hobject::PropLookupResult plr = src_obj.get_prop_or_accessor_proto(vm.heap.strs[heap::BuiltinStr.EMPTY], false, vm.heap);
                     TVal undef_val;
                     undef_val.set_undefined();
                     vm.heap.tval_copy_ref(dest, &undef_val);
