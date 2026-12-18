@@ -2483,7 +2483,8 @@ fn bool OptBuild.put_field(&self) {
 
 // A field store may overwrite the slot of a binding a guard proved (const_field's number), which no
 // watch covers: its fact goes. A holder whose bindings code watches, as the global object's are,
-// takes no cached store (hobject::ic_fill_put_own).
+// takes no cached store (hobject::ic_fill_put_own), and an optimized one leaves the body before it
+// writes there over an object (OptCg.store_slot_value), so no watch fires behind the body's back.
 fn void OptBuild.forget_stored_bindings(&self) {
     foreach (k, &b : self.g.bindings) {
         if (!b.watch && b.holder != OPT_NO_HOLDER && !self.g.holders[b.holder].obj.gc.bindings_watched) self.fact_bindings &= ~(1UL << k);

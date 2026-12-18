@@ -2148,7 +2148,7 @@ fn void OptCg.emit_store_field(&self, uint i, OptNode* n) {
         a.prop_base(R0, R1);
         sljit_emit_op2(c, SLJIT_ADD, R0, 0, R0, 0, SLJIT_IMM, (long)poly.idx[0] * 8);
     }
-    self.store_slot_value(i, n.a, this_op ? a.w.a : a.w.b);
+    self.store_slot_value(i, n.a, this_op ? a.w.a : a.w.b, true);
     self.exit_calls(i, OptExit.SHAPE);
 }
 
@@ -2163,8 +2163,12 @@ fn void OptCg.value_to(&self, uint v, int dst) {
 }
 
 // Node `i`'s store into the slot at R0 of the object in R1: of node `v`, or of window register
-// `rv` when it has none.
-fn void OptCg.store_slot_value(&self, uint i, uint v, uint rv) {
+// `rv` when it has none. A `field` store, which compares only the owner's shape, leaves for the
+// baseline code before it overwrites an object in an owner whose bindings code watches
+// (Asm.guard_old_value): only a cache filled for its shape before the first watch could have
+// compiled it, and the slot may be a watched one, whose store must fire the watch before the body
+// goes on with the value folded.
+fn void OptCg.store_slot_value(&self, uint i, uint v, uint rv, bool field = false) {
     void* c = self.a.c;
     Asm* a = self.a;
     Jumps counted;
@@ -2175,7 +2179,7 @@ fn void OptCg.store_slot_value(&self, uint i, uint v, uint rv) {
     }
     // A VALUE node mostly replaces an object; one that may hold a string has it counted.
     bool boxed = v != NO_NODE && self.g.nodes[v].rep == OptRep.VALUE;
-    a.guard_old_value(&counted, boxed);
+    a.guard_old_value(&counted, boxed, field ? &a.call : null);
     if (v == NO_NODE || boxed) {
         a.store_value_r2(&counted, boxed && !self.g.nodes[v].counted);
     } else {

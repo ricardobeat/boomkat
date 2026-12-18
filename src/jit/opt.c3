@@ -1341,8 +1341,9 @@ fn bool opt_unfolded(OptPolicy* p, void* slot) {
     return false;
 }
 
-// Make `holder` one whose bindings code may watch. A property cache filled for it before could
-// store to a watched slot: its shape's storage generation moves, which every such cache compares.
+// Make `holder` one whose bindings code may watch. A store cache filled for it before could store
+// to a watched slot: its shape's storage generation moves, which every such cache compares. An
+// optimized store compares only the shape, and tests the flag itself (OptCg.store_slot_value).
 fn void opt_watch_holder(Heap* h, HObject* holder) {
     if (holder.gc.bindings_watched) return;
     holder.gc.bindings_watched = true;

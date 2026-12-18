@@ -99,6 +99,7 @@ struct Layout {
     long class_regexp;
     long old_mask;
     long remembered_mask;
+    long bindings_watched_mask;
 
     long heap_gc_kind;
     long heap_gc_oracle;
@@ -348,6 +349,9 @@ fn Layout* layout() {
     g = {};
     g.remembered = true;
     l.remembered_mask = (long)(uint)g;
+    g = {};
+    g.bindings_watched = true;
+    l.bindings_watched_mask = (long)(uint)g;
     $assert heap::GcKind::size == 1 && bool::size == 1;
     g = {};
     g.prototype_observed = true;
@@ -1264,8 +1268,10 @@ fn void Asm.store_value_counted(&self, uint rv, Jumps* counted) {
 
 // Jump to `miss` (the slow path by default) unless the value in the slot at R0
 // can be overwritten without work: a number or other inert value, or an
-// object, which `object_first` expects. Uses R3.
-fn void Asm.guard_old_value(&self, Jumps* miss = null, bool object_first = false) {
+// object, which `object_first` expects. An old object jumps to `watched`, when
+// given, if the owner in R1 is one whose bindings optimized code watches: the
+// object may be a watched binding's value. Uses R3.
+fn void Asm.guard_old_value(&self, Jumps* miss = null, bool object_first = false, Jumps* watched = null) {
     void* c = self.c;
     if (!miss) miss = &self.call;
     sljit_emit_op1(c, SLJIT_MOV, R3, 0, SLJIT_MEM | R0, 0);
@@ -1276,13 +1282,28 @@ fn void Asm.guard_old_value(&self, Jumps* miss = null, bool object_first = false
         void* object = sljit_emit_cmp(c, SLJIT_EQUAL, R3, 0, SLJIT_IMM, 0);
         sljit_emit_op2(c, SLJIT_ADD, R3, 0, R3, 0, SLJIT_IMM, (K_OBJ - K_STRING_START) >> 48);
         miss.add(sljit_emit_cmp(c, SLJIT_LESS, R3, 0, SLJIT_IMM, -(K_STRING_START >> 48)));
+        void* done = watched ? sljit_emit_jump(c, SLJIT_JUMP) : null;
         sljit_set_label(object, sljit_emit_label(c));
+        if (watched) {
+            self.guard_unwatched(watched);
+            sljit_set_label(done, sljit_emit_label(c));
+        }
         return;
     }
     void* old_ok = sljit_emit_cmp(c, SLJIT_LESS, R3, 0, SLJIT_IMM, K_STRING_START);
     sljit_emit_op2(c, SLJIT_XOR, R3, 0, R3, 0, k_obj_op(), k_obj_w());
     miss.add(sljit_emit_cmp(c, SLJIT_GREATER_EQUAL, R3, 0, span_op(), span_w()));
+    if (watched) self.guard_unwatched(watched);
     sljit_set_label(old_ok, sljit_emit_label(c));
+}
+
+// Jump to `watched` when the object in R1 has bindings optimized code watches
+// (GcBits.bindings_watched). Uses R3.
+fn void Asm.guard_unwatched(&self, Jumps* watched) {
+    void* c = self.c;
+    sljit_emit_op1(c, SLJIT_MOV_U32, R3, 0, SLJIT_MEM | R1, self.lay.obj_gc);
+    sljit_emit_op2(c, SLJIT_AND, R3, 0, R3, 0, SLJIT_IMM, self.lay.bindings_watched_mask);
+    watched.add(sljit_emit_cmp(c, SLJIT_NOT_EQUAL, R3, 0, SLJIT_IMM, 0));
 }
 
 // Store register `rv` into the slot at R0 of the object in R1 when the value
