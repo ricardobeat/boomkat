@@ -906,6 +906,10 @@ bitstruct GcBits : uint {
     // Optimized code folds bindings of this object (jit::OptWatch): a store into its slots or a
     // change to its properties re-checks them.
     bool bindings_watched : 19;
+    // An ordinary object whose properties optimized code read as constants (jit::opt_watch_holder),
+    // not an environment's bindings. A store into a slot no watch covers ends that for good
+    // (jit::opt_watch_store): its bindings_watched clears and its store caches fill again.
+    bool constant_holder : 20;
     // The collection epoch (Heap.gc_epoch) of the cycle that last marked this
     // node; see Heap.gc_is_marked.
     char mark : 24..31;

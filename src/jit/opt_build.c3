@@ -1522,6 +1522,8 @@ fn bool opt_fold_unwatched(TVal v) {
 // watched (`watchable`, a global's), and while the watches have room; so is a number with
 // `numbers`, for a holder whose stores are uncached anyway, as the global object's are, that no
 // store cache writes (opt_stored), while half the watches have room. Any other number is guarded.
+// A holder without `numbers`, an object whose properties are read as constants, is a constant
+// holder (opt_watch_holder).
 fn uint OptBuild.binding_entry(&self, HObject* holder, hobject::PropValue* slot, bool watchable = false, bool numbers = false) {
     Heap* h = self.h;
     TVal v = slot.get();
@@ -1530,15 +1532,17 @@ fn uint OptBuild.binding_entry(&self, HObject* holder, hobject::PropValue* slot,
     bool number = numbers && holder != null && v.is_numeric() && !opt_stored(&h.opt, slot);
     if (!opt_fold_unwatched(v) || number) {
         if (!watchable || !(v.is_object() || number)) return NO_NODE;
+        // A constant holder code stores to is not watched again (opt_watch_store).
+        if (holder.gc.constant_holder && !holder.gc.bindings_watched) return NO_NODE;
         uint watches = h.opt.watch_count;
         foreach (&b : self.g.bindings) if (b.watch) watches++;
         // Numbers leave half the watches to objects, which have no guard to fall back on.
-        watch = watches < (number ? OPT_WATCH_MAX / 2 : OPT_WATCH_MAX);
+        watch = watches < (number ? OPT_WATCH_MAX / 2 : OPT_WATCH_MAX) && opt_watch_room(h, watches + 1);
         if (!watch && !number) return NO_NODE;
     }
     if (watch) {
         if (!holder.gc.bindings_watched) {
-            opt_watch_holder(h, holder);
+            opt_watch_holder(h, holder, !numbers);
             foreach (&x : self.g.holders) if (x.obj == holder) x.gen = h.get_shape(holder.shape_id).generation;
         }
     }

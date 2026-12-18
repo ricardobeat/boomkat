@@ -146,8 +146,9 @@ const uint OPT_HIT_SLOTS = 8;
 const uint OPT_UNFOLD_MAX = 64;
 // Global binding slots remembered as stored to (OptPolicy.stored); a power of two.
 const uint OPT_STORED_MAX = 256;
-// Bindings watched at once (OptPolicy.watches).
-const uint OPT_WATCH_MAX = 128;
+// Bindings watched at once (OptPolicy.watches). Code keeps its watches after it stops running, so
+// this bounds what a long program's earlier phases leave to its later ones.
+const uint OPT_WATCH_MAX = 1024;
 // Rebuilds that move phis without a machine register to the window before the function is refused.
 const uint OPT_PRESSURE_ROUNDS = 6;
 
@@ -306,9 +307,11 @@ struct OptPolicy {
     // (opt_stored_index): a number there is guarded, not watched, since a watch that fires
     // rebuilds every body that watches. One that another displaced costs a watch that fires once.
     void*[OPT_STORED_MAX] stored;
-    // The watched bindings, and the epoch a firing moves: code holding a watched value compares
-    // it after anything that runs code (OPT_GUARD_WATCH).
-    OptWatch[OPT_WATCH_MAX] watches;
+    // The watched bindings, in a table grown up to OPT_WATCH_MAX (opt_watch_room), and the epoch a
+    // firing moves: code holding a watched value compares it after anything that runs code
+    // (OPT_GUARD_WATCH).
+    OptWatch* watches;
+    uint watch_cap;
     uint watch_count;
     uint watch_epoch;
     // Test hook: zero, or one more than the OptExit every optimized body
@@ -1341,12 +1344,14 @@ fn bool opt_unfolded(OptPolicy* p, void* slot) {
     return false;
 }
 
-// Make `holder` one whose bindings code may watch. A store cache filled for it before could store
-// to a watched slot: its shape's storage generation moves, which every such cache compares. An
-// optimized store compares only the shape, and tests the flag itself (OptCg.store_slot_value).
-fn void opt_watch_holder(Heap* h, HObject* holder) {
+// Make `holder` one whose bindings code may watch: an environment's, or an ordinary object
+// whose properties it reads as constants (`constant`). A store cache filled for it before could
+// store to a watched slot: its shape's storage generation moves, which every such cache compares.
+// An optimized store compares only the shape, and tests the flag itself (OptCg.store_slot_value).
+fn void opt_watch_holder(Heap* h, HObject* holder, bool constant) {
     if (holder.gc.bindings_watched) return;
     holder.gc.bindings_watched = true;
+    holder.gc.constant_holder = constant;
     h.bump_shape_gen(holder.shape_id);
 }
 
@@ -1354,6 +1359,29 @@ fn bool opt_watching(Heap* h, HObject* holder, uint idx) {
     OptPolicy* p = &h.opt;
     for (uint w = 0; w < p.watch_count; w++) if (p.watches[w].holder == holder && p.watches[w].idx == idx) return true;
     return false;
+}
+
+// Whether the watches have room for `n`, growing their table when it is short.
+fn bool opt_watch_room(Heap* h, uint n) {
+    OptPolicy* p = &h.opt;
+    if (n <= p.watch_cap) return true;
+    if (n > OPT_WATCH_MAX) return false;
+    uint cap = max(p.watch_cap, 32u);
+    while (cap < n) cap *= 2;
+    cap = min(cap, OPT_WATCH_MAX);
+    OptWatch* grown = h.realloc_func(h.heap_udata, p.watches, (usz)cap * OptWatch::size);
+    if (grown == null) return false;
+    p.watches = grown;
+    p.watch_cap = cap;
+    return true;
+}
+
+fn void opt_free_watches(Heap* h) {
+    OptPolicy* p = &h.opt;
+    if (p.watches != null) h.free_func(h.heap_udata, p.watches);
+    p.watches = null;
+    p.watch_cap = 0;
+    p.watch_count = 0;
 }
 
 // Watch the binding at `slot` of `holder` (opt_watch_holder), which holds `value`. The variable
@@ -1406,7 +1434,10 @@ fn void opt_watch_fire(Heap* h, uint w) {
     p.watch_epoch++;
 }
 
-// A store into `slot` of `owner`: the watch on it fires when the value changed.
+// A store into `slot` of `owner`: the watch on it fires when the value changed. A store into a
+// slot of a constant holder that no watch covers, such as a counter kept beside the constants,
+// would take every such store off its caches: the holder's watches go instead, and no build
+// watches it again (OptBuild.binding_entry).
 fn void opt_watch_store(Heap* h, HObject* owner, hobject::PropValue* slot) @noinline {
     OptPolicy* p = &h.opt;
     uint idx = (uint)(slot - owner.prop_values());
@@ -1416,6 +1447,10 @@ fn void opt_watch_store(Heap* h, HObject* owner, hobject::PropValue* slot) @noin
         if (slot.get().bits != x.value) opt_watch_fire(h, w);
         return;
     }
+    if (!owner.gc.constant_holder) return;
+    owner.gc.bindings_watched = false;
+    for (uint w = p.watch_count; w-- > 0;) if (p.watches[w].holder == owner) p.watches[w] = p.watches[--p.watch_count];
+    p.watch_epoch++;
 }
 
 // A change to the property at `idx` of `owner`, or its deletion: the watch on it fires, and a

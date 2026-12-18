@@ -51,3 +51,11 @@ var one = NS4.a;
 function both(x) { NS4.a = x; return NS4.a.v; }
 function warm4(x) { var s = 0; for (var i = 0; i < 20000; i++) s += both(x); return s; }
 print(warm4(one), warm4(two), warm4(one));
+
+// A counter kept beside constants: its store ends the watches on the holder, whose reads stay right.
+var K = { obj: { v: 5 }, count: 0 };
+function useK() { K.count++; return K.obj.v; }
+function warm5() { var s = 0; for (var i = 0; i < 20000; i++) s += useK(); return s; }
+print(warm5(), K.count);
+K.obj = { v: 6 };
+print(warm5(), K.count, useK());

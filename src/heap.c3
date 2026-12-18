@@ -2614,6 +2614,7 @@ fn void Heap.destroy(&self) {
         self.free_func(self.heap_udata, self.compiled_funcs);
         self.compiled_funcs = null;
     }
+    $if $feat(SLJIT): jit::opt_free_watches(self); $endif
 
     // The entries hold no owned allocations: `name` is an interned HString
     // freed by the string-table sweep below, and `udata` belongs to the host.
