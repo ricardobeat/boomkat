@@ -1370,10 +1370,14 @@ fn void opt_watch(Heap* h, HObject* holder, hobject::PropValue* slot, ulong valu
 
 // Take the store fast paths from the variable caches filled before watches `first`.. were added
 // (a fill after checks Heap.binding_watched): a store then takes the full path, which fires the
-// watch. One pass over every cache serves all the watches of a compile.
+// watch. One pass over every cache serves all the watches of a compile, and none is needed when
+// no cache was ever filled for a watched holder (gc.ic_bound), as for the objects whose
+// properties the code reads as constants.
 fn void opt_watch_disarm_stores(Heap* h, uint first) {
     OptPolicy* p = &h.opt;
-    if (first >= p.watch_count) return;
+    bool bound = false;
+    for (uint w = first; w < p.watch_count; w++) bound |= (bool)p.watches[w].holder.gc.ic_bound;
+    if (!bound) return;
     for (uint fi = 0; fi < h.compiled_func_count; fi++) {
         CompiledFunction* cf = (CompiledFunction*)h.compiled_funcs[fi];
         if (cf == null || cf.var_ic_entries == null) continue;
