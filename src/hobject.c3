@@ -4545,6 +4545,10 @@ struct VarICEntry {
     // shape: a different activation of the same code can then re-arm the
     // entry instead of missing. VAR_IC_NO_REARM otherwise.
     char    rearm_depth;
+    // The heap's var_store_gen when the entry's store fast paths were last cleared against the
+    // watches (var_ic_fill, var_ic_store_renew): a store path takes them only while the two match
+    // (VarICEntry.store_current). Zero matches no generation.
+    char    store_gen;
     // The validated chain head. A new activation needs re-arm checks before
     // replacing it. The GETGLOBAL family runs in one activation.
     void*   search_head;
@@ -4568,6 +4572,20 @@ fn PropValue* VarICEntry.slot(&self) @inline {
     return &b.prop_values()[self.prop_idx];
 }
 
+// Whether the store fast paths of `vic` were cleared against the watches added last
+// (jit::opt_watch_disarm_stores).
+fn bool VarICEntry.store_current(&self, heap::Heap* h) @inline => self.store_gen == h.var_store_gen;
+
+// Bring the store fast paths of `vic` up to the heap's store generation, as var_ic_fill leaves them:
+// a store to a binding optimized code now watches takes the full path, which fires the watch.
+fn void var_ic_store_renew(VarICEntry* vic, heap::Heap* h) {
+    vic.store_gen = h.var_store_gen;
+    if (vic.bindings != null && h.binding_watched((HObject*)vic.bindings, vic.prop_idx)) {
+        vic.varref_store_ok = false;
+        vic.prop_flags.writable = false;
+    }
+}
+
 // Populate a variable IC entry, writing every guard field together: readers
 // compare shape_id, recycle_epoch and search_head, and a partial fill can leave
 // a previous occupant's stale value looking valid. An entry belongs to one
@@ -4582,6 +4600,7 @@ fn void var_ic_fill(VarICEntry* vic, void* env, void* bindings, uint shape_id,
     vic.recycle_epoch = h.shape_recycle_epoch;
     vic.search_head = search_head;
     vic.varref_store_ok = store_ok;
+    vic.store_gen = h.var_store_gen;
     vic.rearm_depth = VAR_IC_NO_REARM;
     vic.slot_ptr = null;
     h.var_ic_filled = true;

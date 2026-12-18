@@ -1399,29 +1399,21 @@ fn void opt_watch(Heap* h, HObject* holder, hobject::PropValue* slot, ulong valu
 
 // Take the store fast paths from the variable caches filled before watches `first`.. were added
 // (a fill after checks Heap.binding_watched): a store then takes the full path, which fires the
-// watch. One pass over every cache serves all the watches of a compile, and none is needed when
-// no cache was ever filled for a watched holder (gc.ic_bound), as for the objects whose
-// properties the code reads as constants.
+// watch. Advancing the store generation retires them all at once, and each renews on its next
+// store (hobject::var_ic_store_renew). None is needed when no cache was ever filled for a watched
+// holder (gc.ic_bound), as for the objects whose properties the code reads as constants.
 fn void opt_watch_disarm_stores(Heap* h, uint first) {
     OptPolicy* p = &h.opt;
     bool bound = false;
     for (uint w = first; w < p.watch_count; w++) bound |= (bool)p.watches[w].holder.gc.ic_bound;
-    if (!bound) return;
+    if (!bound || ++h.var_store_gen != 0) return;
+    // A wrapped generation would match caches it retired long ago: they start over.
+    h.var_store_gen = 1;
     for (uint fi = 0; fi < h.compiled_func_count; fi++) {
         CompiledFunction* cf = (CompiledFunction*)h.compiled_funcs[fi];
         if (cf == null || cf.var_ic_entries == null) continue;
         hobject::VarICEntry* vics = (hobject::VarICEntry*)cf.var_ic_entries;
-        for (uint i = 0; i < cf.var_ic_count; i++) {
-            hobject::PropValue* slot = vics[i].slot_ptr;
-            if (slot == null || (!vics[i].varref_store_ok && !vics[i].prop_flags.writable)) continue;
-            for (uint w = first; w < p.watch_count; w++) {
-                OptWatch* x = &p.watches[w];
-                if (slot != &x.holder.prop_values()[x.idx]) continue;
-                vics[i].varref_store_ok = false;
-                vics[i].prop_flags.writable = false;
-                break;
-            }
-        }
+        for (uint i = 0; i < cf.var_ic_count; i++) vics[i].store_gen = 0;
     }
 }
 

@@ -2243,7 +2243,7 @@ fn Instruction* th_putglobal(Instruction* pc, HandlerTable* handlers, TVal* regs
     hobject::VarICEntry* gic = th_global_ic_hit(pc, cold);
     // Only writable non-configurable data globals (varref_store_ok) may take
     // the re-check-free store path -- exactly the switch's fast-path gate.
-    if (gic == null || !gic.varref_store_ok) return pc;
+    if (gic == null || !gic.varref_store_ok || !gic.store_current(cold.heap)) return pc;
     TVal* ra = regs + insn.a;
     hobject::PropValue* slot = gic.slot_ptr;
     // Only a traced source needs a barrier, and a string on either side
@@ -2268,7 +2268,7 @@ fn Instruction* th_inc_global_impl(Instruction* pc, HandlerTable* handlers, TVal
     Instruction insn = *pc;
     Vm* vm = cold.vm;
     hobject::VarICEntry* gic = th_global_ic_hit(pc, cold);
-    if (gic == null || !gic.varref_store_ok) return pc;
+    if (gic == null || !gic.varref_store_ok || !gic.store_current(cold.heap)) return pc;
     hobject::PropValue* slot = gic.slot_ptr;
     TVal old_val = slot.get();
     // Threaded fast path: fastint only. number/bigint/TDZ -> switch.
@@ -2420,7 +2420,7 @@ fn Instruction* th_putvar_assign(Instruction* pc, HandlerTable* handlers, TVal* 
     if (vic == null) return pc;
     hobject::PropValue* pv = vic.slot_ptr;
     hobject::PropFlags fl = vic.prop_flags;
-    if (slot_is_tdz(pv) || !fl.writable || fl.is_accessor) return pc;
+    if (slot_is_tdz(pv) || !fl.writable || fl.is_accessor || !vic.store_current(cold.heap)) return pc;
     TVal* ra = regs + insn.a;
     // Inline release, as in th_getvar: keeps the handler leaf without pushing
     // heap-valued bindings onto the switch.
@@ -2451,7 +2451,7 @@ fn Instruction* th_putvar_snap(Instruction* pc, HandlerTable* handlers, TVal* re
     if (bindings.shape_id != vic.shape_id
         || cold.heap.shape_recycle_epoch != vic.recycle_epoch) return pc;
     hobject::PropFlags flags = vic.prop_flags;
-    if (!flags.writable || flags.is_accessor) return pc;
+    if (!flags.writable || flags.is_accessor || !vic.store_current(cold.heap)) return pc;
     hobject::PropValue* slot = &bindings.prop_values()[vic.prop_idx];
     if (slot_is_tdz(slot) || !th_can_release_slot(slot)) return pc;
     th_do_retain(value);
@@ -2493,7 +2493,7 @@ fn Instruction* th_inc_var(Instruction* pc, HandlerTable* handlers, TVal* regs, 
     if (vic == null) return pc;
     hobject::PropValue* slot = vic.slot_ptr;
     TVal old_val = slot.get();
-    if (!old_val.is_fastint() || !vic.prop_flags.writable) return pc;
+    if (!old_val.is_fastint() || !vic.prop_flags.writable || !vic.store_current(cold.heap)) return pc;
     long next = old_val.get_fastint() + 1L;
     TVal* ra = regs + insn.a;
     if (!types::fits_fastint(next)) return pc;

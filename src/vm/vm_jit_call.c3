@@ -871,7 +871,13 @@ fn HObject* jit_ic_owner(hobject::ICEntry* ic, HObject* hobj) {
 // Nothing runs and nothing is allocated.
 fn hobject::PropValue* jit_global_refresh(Dispatch* ds, hobject::VarICEntry* vic, void* key) {
     Heap* h = ds.heap;
-    if (vic.recycle_epoch == h.shape_recycle_epoch || vic.slot_ptr == null || vic.prop_flags.is_accessor) return null;
+    if (vic.slot_ptr == null || vic.prop_flags.is_accessor) return null;
+    if (vic.recycle_epoch == h.shape_recycle_epoch) {
+        // A current entry whose store paths a watch retired renews them in place.
+        if (vic.store_current(h)) return null;
+        hobject::var_ic_store_renew(vic, h);
+        return vic.slot_ptr;
+    }
     for (EnvRecord* cur = ds.vm.global_lex_env; cur != null; cur = cur.parent) {
         if (cur.flags.is_with) return null;
         int idx = cur.bindings.find_prop_idx(key, h);
@@ -884,6 +890,7 @@ fn hobject::PropValue* jit_global_refresh(Dispatch* ds, hobject::VarICEntry* vic
         vic.shape_id = cur.bindings.shape_id;
         vic.slot_ptr = vic.slot();
         vic.recycle_epoch = h.shape_recycle_epoch;
+        if (!vic.store_current(h)) hobject::var_ic_store_renew(vic, h);
         // A later eval that may shadow the binding retires the entry again.
         h.var_ic_filled = true;
         return vic.slot_ptr;

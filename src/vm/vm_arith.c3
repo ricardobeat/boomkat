@@ -324,7 +324,7 @@ fn TVal? dispatch_unary(Dispatch* ds, Opcode op, TVal* ra, TVal* rb, TVal* rc, D
                         && vm.heap.shape_recycle_epoch == vic.recycle_epoch) {
                         TVal old_val = vic.slot().get();
                         if (!env::is_tdz_sentinel(&old_val)
-                            && vic.prop_flags.writable) {
+                            && vic.prop_flags.writable && vic.store_current(vm.heap)) {
                             // ENV_STRICT: INC_VAR and DEC_VAR read traps are gone. lex_env is the parent
                             // env here, so a hit is a legitimate parent lookup. Own-local leaks throw
                             // 'not defined' and are caught by test/test_register_locals.js.
@@ -671,7 +671,7 @@ fn TVal? dispatch_unary(Dispatch* ds, Opcode op, TVal* ra, TVal* rb, TVal* rc, D
                 // non-configurable data global, whose descriptor cannot change), so no
                 // writability re-check is needed.
                 if (gb != null
-                    && gb.shape_id == gic.shape_id && gic.varref_store_ok
+                    && gb.shape_id == gic.shape_id && gic.varref_store_ok && gic.store_current(vm.heap)
                     && vm.heap.shape_recycle_epoch == gic.recycle_epoch) {
                     hobject::PropValue* slot = &gb.prop_values()[gic.prop_idx];
                     TVal old_val = slot.get();

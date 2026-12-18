@@ -1372,6 +1372,10 @@ struct Heap {
     // when a bound object's values move (HObject.layout_moved), and before eval
     // adds a binding (invalidate_var_ic_entries).
     uint                shape_recycle_epoch;
+    // The generation of the variable caches' store fast paths (VarICEntry.store_gen): a watch on a
+    // binding such a cache may name advances it (jit::opt_watch_disarm_stores) instead of clearing
+    // the caches that store there, which then renew on their next store. Never zero.
+    char                var_store_gen;
     // Advanced only by mutations to prototype objects observed by read caches.
     ulong               prototype_epoch;
     // The collection, counted from one, whose sweep has moved the epoch for the observed objects it frees.
@@ -2114,6 +2118,7 @@ fn void Heap.init_shapes(&self) {
     self.fn_proto_shape = 0;
     self.args_shapes = {};
     self.shape_recycle_epoch = 0;
+    self.var_store_gen = 1;
     self.regexp_guard = {};
     self.regexp_pristine = false;
     self.regexp_poll = { &regexp_interrupt, self };
@@ -3177,6 +3182,7 @@ fn void Heap.reset(&self) {
     self.fn_proto_shape = 0;
     self.args_shapes = {};
     self.shape_recycle_epoch = 0;
+    self.var_store_gen = 1;
     self.var_ic_filled = false;
     $if $feat(SLJIT): jit::opt_clear_watches(self); $endif
     self.regexp_guard = {};

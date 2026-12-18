@@ -2186,7 +2186,7 @@ fn OpStatus op_putvar_assign(Dispatch* ds, DecodedInsn insn) {
                         && vm.heap.shape_recycle_epoch == vic.recycle_epoch) {
                         hobject::PropValue* pv = vic.slot();
                         hobject::PropFlags fl = vic.prop_flags;
-                        if (!slot_is_tdz(pv) && fl.writable && !fl.is_accessor) {
+                        if (!slot_is_tdz(pv) && fl.writable && !fl.is_accessor && vic.store_current(vm.heap)) {
                             // Move ra's value into the slot: the binding
                             // takes a count, the old value is released, and
                             // ra is cleared.

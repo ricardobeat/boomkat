@@ -22,6 +22,8 @@ struct VarLayout {
     long vic_env;
     long vic_shape;
     long vic_store_ok;
+    long vic_store_gen;
+    long heap_store_gen;
     long act_var_env;
     long env_bindings;
     long env_flags;
@@ -44,6 +46,9 @@ fn VarLayout* var_layout() @private {
     v.vic_env = (char*)&vic.env - base;
     v.vic_shape = (char*)&vic.shape_id - base;
     v.vic_store_ok = (char*)&vic.varref_store_ok - base;
+    v.vic_store_gen = (char*)&vic.store_gen - base;
+    heap::Heap* hp = (heap::Heap*)base;
+    v.heap_store_gen = (char*)&hp.var_store_gen - base;
     v.act_var_env = (char*)&act.var_env - base;
     v.env_bindings = (char*)&e.bindings - base;
     v.env_flags = (char*)&e.flags - base;
@@ -213,6 +218,7 @@ fn void Asm.emit_inc_var(&self, uint ra, long vic) {
     sljit_emit_op1(c, SLJIT_MOV_U8, R1, 0, SLJIT_MEM | R2, l.vic_flags);
     sljit_emit_op2(c, SLJIT_AND, R1, 0, R1, 0, SLJIT_IMM, l.accessor_mask | l.writable_mask);
     self.call.add(sljit_emit_cmp(c, SLJIT_NOT_EQUAL, R1, 0, SLJIT_IMM, l.writable_mask));
+    self.guard_store_gen();
     self.emit_step_slot(ra, 1);
 }
 
@@ -279,6 +285,16 @@ fn void Asm.global_store_slot(&self, long vic) {
     self.call.add(sljit_emit_cmp(c, SLJIT_EQUAL, R0, 0, SLJIT_IMM, 0));
     sljit_emit_op1(c, SLJIT_MOV_U8, R1, 0, SLJIT_MEM | R2, var_layout().vic_store_ok);
     self.call.add(sljit_emit_cmp(c, SLJIT_EQUAL, R1, 0, SLJIT_IMM, 0));
+    self.guard_store_gen();
+}
+
+// The entry at R2 stores only under the heap's store generation (hobject::VarICEntry.store_current).
+fn void Asm.guard_store_gen(&self) {
+    void* c = self.c;
+    VarLayout* v = var_layout();
+    sljit_emit_op1(c, SLJIT_MOV_U8, R1, 0, SLJIT_MEM | R2, v.vic_store_gen);
+    sljit_emit_op1(c, SLJIT_MOV_U8, R3, 0, SLJIT_MEM | self.heap, v.heap_store_gen);
+    self.call.add(sljit_emit_cmp(c, SLJIT_NOT_EQUAL, R1, 0, R3, 0));
 }
 
 // PUTGLOBAL as th_putglobal, the value moving out of register `rv`.
