@@ -890,11 +890,12 @@ fn bool keeps_fresh(OptOp op) {
 }
 
 // Node `node` is a NEW_OBJECT for a constructor `cf`: its object starts out empty, with room for
-// what the constructor adds.
+// what the constructor adds, at the root shape (Heap.set_prototype).
 fn void OptBuild.note_fresh(&self, uint node, CompiledFunction* cf) {
     uint want = opt_constructor_want(cf);
     if (want > hobject::SHAPED_INLINE_MAX_PROPS || self.fresh_n == OPT_FRESH_MAX) return;
-    self.fresh[self.fresh_n++] = { .node = node, .shape = 0, .count = 0, .capacity = vm::constructor_inline_capacity(want) };
+    self.fresh[self.fresh_n++] = { .node = node, .shape = self.h.plain_root_shape(), .count = 0,
+                                   .capacity = vm::constructor_inline_capacity(want) };
 }
 
 // The ADD_FIELD node `n` adds `key` to the object of VALUE node `recv`. When that is an object

@@ -23,7 +23,8 @@ fn void CompilerContext.specialize_object_literal(&self, uint new_pc, LiteralSlo
     }
 
     Heap* heap = (Heap*)self.heap;
-    uint shape = 0;
+    // A literal is an ordinary object.
+    uint shape = heap.plain_root_shape();
     foreach (slot : slots) {
         shape = heap.transition_shape_new(shape, self.constants[slot.key].get_heapptr());
         if (shape == heap::SHAPE_NONE) return;

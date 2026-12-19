@@ -3,6 +3,7 @@ module boomkat::heap;
 import boomkat::env;
 import boomkat::pagepool;
 import boomkat::types;
+import boomkat::hobject;
 import std::io;
 
 // A separate stopped-world traversal checks the incremental result before
@@ -73,4 +74,19 @@ fn void Heap.verify_incremental_mark(&self) @feat(GC_VERIFY) {
 fn void Heap.verify_missed(&self, HeapHeader* node) @feat(GC_VERIFY) {
     io::eprintfn("[GC_VERIFY] incremental mark missed reachable node %p type=%d", node, (int)node.get_type());
     self.fatal("GC_VERIFY: incremental reachability mismatch");
+}
+
+// A nonzero shape names its object's class word (hobject::shape_fits).
+fn void Heap.verify_shape_root(&self, HObject* obj) @feat(GC_VERIFY) {
+    if (obj.shape_id == 0) return;
+    hobject::Shape* sh = self.get_shape(obj.shape_id);
+    if (sh != null && hobject::shape_fits(sh, obj)) return;
+    if (sh == null) {
+        io::eprintfn("[GC_VERIFY] object %p has dead shape %d", obj, obj.shape_id);
+    } else {
+        io::eprintfn("[GC_VERIFY] object %p class %d props %d on shape %d rooted=%s class word %x;"
+            " object class word %x", obj, (int)obj.flags.obj_class.ordinal, obj.prop_count, obj.shape_id,
+            sh.rooted, sh.root_class, hobject::root_class_word(obj));
+    }
+    self.fatal("GC_VERIFY: shape does not name the object's class");
 }

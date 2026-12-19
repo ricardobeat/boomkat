@@ -1428,6 +1428,11 @@ struct Heap {
     TransitionEntry*    trans_table;
     uint                trans_mask;   // the table holds mask+1 entries
     uint                trans_count;
+    // The root shapes (Heap.root_shape), by class for a class word with no exotic bit, else in
+    // `exotic_roots`; 0 for none yet. They are pinned.
+    uint[64]            class_roots;
+    ShapeRootEntry[ROOT_EXOTIC_MAX] exotic_roots;
+    uint                exotic_root_count;
 
     // Megamorphic property cache mapping (shape_id, key) to (proto, prop_idx,
     // value), shared by all call sites to skip repeated prototype-chain walks.
@@ -2110,6 +2115,115 @@ fn void Heap.insert_transition(&self, uint parent_id, void* key, char flags, uin
     self.trans_count++;
 }
 
+struct ShapeRootEntry {
+    uint class_word;
+    uint shape_id;
+}
+
+// How many root shapes the class words with an exotic bit may have.
+const uint ROOT_EXOTIC_MAX = 32;
+
+// The root shapes go with the shape table; the one for ordinary objects is made up front, so
+// NEWOBJ and inline allocation can read it (Heap.plain_root_shape).
+fn void Heap.init_root_table(&self) {
+    self.class_roots = {};
+    self.exotic_roots = {};
+    self.exotic_root_count = 0;
+    self.root_shape(hobject::PLAIN_CLASS_WORD);
+}
+
+/**
+ * The root shape of objects whose class word (hobject::root_class_word) is
+ * `class_word`: a shape with no properties that every shape of such objects
+ * descends from. An object at shape 0 that gains a property moves to a child of
+ * this shape, never to a child of shape 0, so a nonzero shape names its
+ * object's class. Built on first use; SHAPE_NONE when it cannot be.
+ */
+fn uint Heap.root_shape(&self, uint class_word) @inline {
+    if ((class_word & ~(0x3Fu << 16)) == 0) {
+        uint id = self.class_roots[class_word >> 16];
+        if (id != 0) return id;
+    }
+    return self.find_root_shape(class_word);
+}
+
+fn uint Heap.find_root_shape(&self, uint class_word) @noinline {
+    bool exotic = (class_word & ~(0x3Fu << 16)) != 0;
+    if (exotic) {
+        for (uint i = 0; i < self.exotic_root_count; i++) {
+            if (self.exotic_roots[i].class_word == class_word) return self.exotic_roots[i].shape_id;
+        }
+        if (self.exotic_root_count == ROOT_EXOTIC_MAX) return SHAPE_NONE;
+    }
+    // Its parent id is shape 0, which keeps it out of the private shapes, whose parent is
+    // PRIVATE_SHAPE_PARENT, and no shape but a root has shape 0 for a parent.
+    hobject::Shape* sh = hobject::shape_create(0, 0, 0, null, self);
+    if (sh == null) return SHAPE_NONE;
+    sh.root_class = class_word;
+    sh.rooted = true;
+    sh.shared = true;
+    // Allocation sites and compiled code name a root with no object on it.
+    sh.pinned = true;
+    uint id = self.alloc_shape_slot();
+    if (id == SHAPE_NONE) {
+        hobject::shape_free(sh, self);
+        return SHAPE_NONE;
+    }
+    self.store_new_shape(id, sh);
+    if (exotic) {
+        self.exotic_roots[self.exotic_root_count++] = { .class_word = class_word, .shape_id = id };
+    } else {
+        self.class_roots[class_word >> 16] = id;
+    }
+    return id;
+}
+
+// The root shape of an ordinary object.
+fn uint Heap.plain_root_shape(&self) @inline {
+    return self.class_roots[hobject::ObjClass.OBJECT.ordinal];
+}
+
+// The root shape for `obj`'s class word.
+fn uint Heap.object_root_shape(&self, HObject* obj) @inline {
+    return self.root_shape(hobject::root_class_word(obj));
+}
+
+/**
+ * The shape holding `shape_id`'s keys with their flags, in order, rooted at
+ * `class_word`: `shape_id` itself when it already is. Slot indexes follow key
+ * order, so an object moved to the result keeps its values where they are.
+ * SHAPE_NONE when it cannot be built.
+ */
+fn uint Heap.replay_shape(&self, uint shape_id, uint class_word, uint dictionary_min = SHAPE_SOLITARY_MIN_PROPS) {
+    hobject::Shape* src = self.get_shape(shape_id);
+    if (src == null) return SHAPE_NONE;
+    if (shape_id != 0 && src.rooted && src.root_class == class_word) return shape_id;
+    uint id = self.root_shape(class_word);
+    uint count = src.offset + src.own_count;
+    if (id == SHAPE_NONE || count == 0) return id;
+    usz bytes = (usz)count * (void*::size + hobject::PropFlags::size);
+    void** keys = (void**)self.alloc_func(self.heap_udata, bytes);
+    if (keys == null) return SHAPE_NONE;
+    defer self.free_func(self.heap_udata, keys);
+    hobject::PropFlags* flags = (hobject::PropFlags*)(keys + count);
+    for (hobject::Shape* walk = src; walk != null; walk = walk.parent_shape) {
+        hobject::ShapeProperty* sp = walk.props();
+        for (uint j = 0; j < walk.own_count; j++) {
+            keys[walk.offset + j] = sp[j].key.borrow();
+            flags[walk.offset + j] = sp[j].flags;
+        }
+    }
+    for (uint i = 0; i < count; i++) {
+        uint next = self.transition_shape_new_flags(id, keys[i], flags[i], dictionary_min);
+        if (next == SHAPE_NONE) {
+            self.free_shape_slot(id);
+            return SHAPE_NONE;
+        }
+        id = next;
+    }
+    return id;
+}
+
 fn void Heap.init_shapes(&self) {
     self.shape_capacity = SHAPE_INITIAL_CAP;
     self.shape_count    = 1;  // slot 0 holds the root shape
@@ -2139,6 +2253,7 @@ fn void Heap.init_shapes(&self) {
     // Root shape: no properties, smallest hash (mask 0, so 2 slots).
     self.shapes[0] = hobject::shape_create(0, 0, SHAPE_NONE, null, self);
     self.init_transition_table();
+    self.init_root_table();
 }
 
 // Reserve a slot in the shapes array and return its ID. The caller is
@@ -3202,6 +3317,7 @@ fn void Heap.reset(&self) {
     self.priv_class_id = 0;
     self.shapes[0]   = hobject::shape_create(0, 0, SHAPE_NONE, null, self);
     self.init_transition_table();
+    self.init_root_table();
 
     self.drain_catcher_pool();
     self.free_module_cache();
@@ -3826,18 +3942,21 @@ fn HObject*? Heap.alloc_array_of(&self, TVal* values, uint count) {
     return obj;
 }
 
-// Transition layouts remain valid until heap reset.
-fn HObject*? Heap.alloc_shaped_object(&self, uint shape_id, hobject::ObjClass cls = hobject::ObjClass.OBJECT) {
+// A fresh object with prototype `proto` and the keys of `shape_id`, all undefined. Transition
+// layouts remain valid until heap reset.
+fn HObject*? Heap.alloc_shaped_object(&self, uint shape_id, HObject* proto, hobject::ObjClass cls = hobject::ObjClass.OBJECT) {
     hobject::Shape* shape = self.get_shape(shape_id);
     uint count = shape.offset + shape.own_count;
     uint capacity = hobject::shape_inline_capacity(count);
     HObject* obj = cls == hobject::ObjClass.OBJECT ? self.alloc_plain_object(capacity)!
         : self.alloc_object(cls, 0, capacity)!;
+    obj.prototype = proto;
     self.install_shape(obj, shape_id, count)!;
     return obj;
 }
 
-// Install a shared layout into a fresh object's empty property storage.
+// Install a shared layout into a fresh object's empty property storage. The object has its
+// prototype and class already; a layout rooted elsewhere is replayed from the object's root.
 fn void? Heap.init_object_shape(&self, HObject* obj, uint shape_id) {
     hobject::Shape* shape = self.get_shape(shape_id);
     return self.install_shape(obj, shape_id, shape.offset + shape.own_count);
@@ -3851,6 +3970,10 @@ fn void? Heap.install_shape(&self, HObject* obj, uint shape_id, uint count) @inl
         obj.props = storage;
         obj.prop_capacity = count;
         needs_teardown(obj);
+    }
+    if (!hobject::shape_fits(self.shapes[shape_id], obj)) {
+        shape_id = self.replay_shape(shape_id, hobject::root_class_word(obj));
+        if (shape_id == SHAPE_NONE) return types::ALLOC_ERROR~;
     }
     hobject::fill_undefined(obj.prop_values(), count);
     obj.prop_count = count;
@@ -3866,12 +3989,13 @@ fn HObject*? Heap.alloc_iter_result(&self, TVal value, bool done) {
     done_tv.set_boolean(done);
     HObject* result;
     if (self.iter_result_shape != 0) {
-        result = self.alloc_shaped_object(self.iter_result_shape)!;
+        result = self.alloc_shaped_object(self.iter_result_shape, self.object_proto)!;
         hobject::PropValue* slots = result.prop_values();
         self.store_slot_ref(result, &slots[0], &value);
         slots[1] = (hobject::PropValue)done_tv;
     } else {
         result = self.alloc_object(hobject::ObjClass.OBJECT)!;
+        result.prototype = self.object_proto;
         result.put_prop(self.strs[BuiltinStr.VALUE], value, hobject::PROP_FLAGS_WEC, self);
         result.put_prop(self.strs[BuiltinStr.DONE], done_tv, hobject::PROP_FLAGS_WEC, self);
         hobject::Shape* shape = self.get_shape(result.shape_id);
@@ -3880,7 +4004,7 @@ fn HObject*? Heap.alloc_iter_result(&self, TVal value, bool done) {
             shape.pinned = true;
         }
     }
-    self.set_prototype(result, self.object_proto);
+    self.write_barrier_ptr(result, self.object_proto);
     return result;
 }
 
@@ -4779,6 +4903,11 @@ fn void Heap.set_prototype(&self, HObject* obj, HObject* proto) @inline {
     if (obj.prototype != proto) self.holder_changed(obj);
     if (obj == self.index_clean_proto) self.index_clean_proto = null;
     if (@unlikely(self.realms != null)) self.invalidate_inactive_array_indices(obj);
+    // An empty ordinary object starts at its root shape, so the first property a constructor adds
+    // is a transition caches can hold.
+    if (obj.shape_id == 0 && hobject::root_class_word(obj) == hobject::PLAIN_CLASS_WORD) {
+        obj.shape_id = self.plain_root_shape();
+    }
     obj.prototype = proto;
     self.write_barrier_ptr(obj, proto);
 }
@@ -5136,6 +5265,7 @@ fn void Heap.mark_temporal(&self, HObjectTemporal* t, ObjClass kind) {
 fn void Heap.drain_gray(&self) {
     while (self.gray_count > 0) {
         HObject* obj = self.gray_pop();
+        $if $feat(GC_VERIFY): self.verify_shape_root(obj); $endif
 
         if (obj.prototype != null) {
             self.mark_hobject(obj.prototype);

@@ -142,6 +142,7 @@ struct Layout {
     long heap_gray_count;
     long heap_marked_count;
     long heap_object_proto;
+    long heap_object_root;
     long heap_array_proto;
     long heap_realms;
     long heap_pool_plain;
@@ -275,6 +276,7 @@ fn Layout* layout() {
     l.heap_gray_count = (char*)&h.gray_count - base;
     l.heap_marked_count = (char*)&h.marked_obj_count - base;
     l.heap_object_proto = (char*)&h.object_proto - base;
+    l.heap_object_root = (char*)&h.class_roots[hobject::ObjClass.OBJECT.ordinal] - base;
     l.heap_array_proto = (char*)&h.array_proto - base;
     l.heap_realms = (char*)&h.realms - base;
     l.heap_pool_plain = (char*)&h.obj_pool_plain - base;

@@ -228,9 +228,11 @@ fn bool key_is_excluded(void* key, HObject* excluded) {
 fn bool? copy_plain_properties(Vm* vm, HObject* target, HObject* source) {
     if (!hobject::plain_property_object(source) || !hobject::plain_property_object(target)
         || source.flags.has_nondefault_flags || source.array_size != 0
-        || target.shape_id != 0 || target.prop_count != 0
+        || target.prop_count != 0
         || target.has_prop_block() || target.prop_hash != null
         || target.array_size != 0 || !target.flags.extensible) return false;
+    // An empty object may sit at its root shape; a private one would leak.
+    if (target.shape_id != 0 && vm.heap.get_shape(target.shape_id).parent == hobject::PRIVATE_SHAPE_PARENT) return false;
     hobject::Shape* shape = vm.heap.get_shape(source.shape_id);
     if (shape == null || !shape.shared || shape.parent == hobject::PRIVATE_SHAPE_PARENT
         || shape.offset + shape.own_count != source.prop_count) return false;
@@ -651,9 +653,10 @@ fn TVal? dispatch_objects(Dispatch* ds, Opcode op, TVal* ra, TVal* rb, TVal* rc,
             // their entries findable, so the sweep reclaims them.
             vm.heap.set_reg_undefined(ra);
             HObject*? new_obj = op == Opcode.NEWOBJ_SHAPE
-                ? vm.heap.alloc_shaped_object(insn.get_bc())
+                ? vm.heap.alloc_shaped_object(insn.get_bc(), vm.heap.object_proto)
                 : vm.heap.alloc_object(hobject::ObjClass.OBJECT);
             if (try o = new_obj) {
+                if (op == Opcode.NEWOBJ) o.shape_id = vm.heap.plain_root_shape();
                 o.prototype = vm.heap.object_proto;
                 vm.heap.set_reg_object(ra, o);
                 track_heap_store(ds.act, ra, (uint)insn.a);

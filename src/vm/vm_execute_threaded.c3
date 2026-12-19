@@ -3244,10 +3244,11 @@ fn bool alloc_newarr_fill(Vm* vm, Activation* act, TVal* regs, Instruction insn)
 fn bool alloc_newobj(heap::Heap* h, Activation* act, TVal* regs, Instruction insn) @inline {
     TVal* ra = regs + insn.a;
     HObject*? new_obj = insn.op == Opcode.NEWOBJ_SHAPE
-        ? h.alloc_shaped_object(insn.get_bc())
+        ? h.alloc_shaped_object(insn.get_bc(), h.object_proto)
         : h.alloc_plain_object();
     HObject* o = new_obj ?? null;
     if (o == null) return false;
+    if (insn.op == Opcode.NEWOBJ) o.shape_id = h.plain_root_shape();
     o.prototype = h.object_proto;
     ra.set_object(o);
     track_heap_store(act, ra, (uint)insn.a);

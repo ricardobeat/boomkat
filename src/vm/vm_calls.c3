@@ -433,10 +433,9 @@ fn HObject* new_arguments_object(Vm* vm, HObject* callee, TVal* args, uint nargs
     if (shape != 0 && callee_maps_arguments(callee) && h.array_values_fn != null) {
         TVal iter_fn;
         iter_fn.set_object(h.array_values_fn);
-        HObject*? raw = h.alloc_shaped_object(shape, hobject::ObjClass.ARGUMENTS);
+        HObject*? raw = h.alloc_shaped_object(shape, h.object_proto, hobject::ObjClass.ARGUMENTS);
         if (catch _e = raw) return null;
         HObject* args_obj = raw;
-        args_obj.prototype = h.object_proto;
         args_obj.flags.has_nondefault_flags = true;
         set_arguments_map(args_obj, callee, nargs);
         PropValue* slots = args_obj.prop_values();
@@ -451,8 +450,8 @@ fn HObject* new_arguments_object(Vm* vm, HObject* callee, TVal* args, uint nargs
     HObject*? raw = h.alloc_object(hobject::ObjClass.ARGUMENTS);
     if (catch _e = raw) return null;
     HObject* args_obj = raw;
-    for (uint i = 0; i < nargs; i++) args_store_elem(vm, args_obj, i, args[i]);
     args_obj.prototype = h.object_proto;
+    for (uint i = 0; i < nargs; i++) args_store_elem(vm, args_obj, i, args[i]);
     finish_arguments_object(vm, args_obj, callee, nargs);
     if (nargs < h.args_shapes.len && callee_maps_arguments(callee)
         && args_obj.prop_count == nargs + 3) {
@@ -767,7 +766,8 @@ fn bool scalar_class_matches(Vm* vm, TVal* callee, uint nargs, uint descriptor, 
     if (!proto.is_object()) return false;
     HObject* prototype = (HObject*)proto.get_heapptr();
     hobject::ICEntry* entries = (hobject::ICEntry*)ctor.ic_entries;
-    uint shape = 0;
+    // The instance would start at the root shape (Heap.set_prototype).
+    uint shape = vm.heap.plain_root_shape();
     for (uint i = 0; i + 1 < ctor.code_count; i++) {
         uint arg = ctor.code[i].a;
         hobject::ICEntry* ic = entries + i;
@@ -3398,11 +3398,11 @@ fn TVal? dispatch_calls(Dispatch* ds, Opcode op, TVal* ra, TVal* rb, TVal* rc, D
             if (obj == null) return (TVal){};
             if (rb.is_null()) {
                 // `{ __proto__: null }` sets the prototype to null.
-                obj.prototype = null;
+                vm.heap.set_prototype(obj, null);
             } else if (rb.is_object()) {
                 HObject* proto = (HObject*)rb.get_heapptr();
                 if (proto != null) {
-                    obj.prototype = proto;
+                    vm.heap.set_prototype(obj, proto);
                 }
             }
             // Non-object, non-null values are silently ignored per spec.

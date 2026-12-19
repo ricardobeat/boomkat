@@ -414,13 +414,16 @@ fn int resolve_fixed_capture(Vm* vm, CompiledFunction* template, uint index, Env
 
 // Builds the transition shapes every function object and `.prototype` object
 // share, so instantiate_closure can fill their slots directly.
-fn bool ensure_fn_shapes(Heap* h) {
+fn bool ensure_fn_shapes(Heap* h, HObject* func_obj) {
     if (h.fn_proto_shape != 0) return true;
-    uint b = h.transition_shape_new_flags(0, h.strs[heap::BuiltinStr.LENGTH], hobject::PROP_FLAGS_NWC);
+    uint b = h.object_root_shape(func_obj);
+    uint p = h.plain_root_shape();
+    if (b == heap::SHAPE_NONE || p == heap::SHAPE_NONE) return false;
+    b = h.transition_shape_new_flags(b, h.strs[heap::BuiltinStr.LENGTH], hobject::PROP_FLAGS_NWC);
     if (b != heap::SHAPE_NONE) b = h.transition_shape_new_flags(b, h.strs[heap::BuiltinStr.NAME], hobject::PROP_FLAGS_NWC);
     if (b == heap::SHAPE_NONE || b == 0) return false;
     uint s = h.transition_shape_new_flags(b, h.strs[heap::BuiltinStr.PROTOTYPE], hobject::PROP_FLAGS_WENC);
-    uint p = h.transition_shape_new_flags(0, h.strs[heap::BuiltinStr.CONSTRUCTOR], hobject::PROP_FLAGS_WC);
+    p = h.transition_shape_new_flags(p, h.strs[heap::BuiltinStr.CONSTRUCTOR], hobject::PROP_FLAGS_WC);
     if (s == heap::SHAPE_NONE || s == 0 || p == heap::SHAPE_NONE || p == 0) return false;
     foreach (id : (uint[3]){ b, s, p }) {
         h.get_shape(id).shared = true;
@@ -437,16 +440,18 @@ fn bool ensure_fn_shapes(Heap* h) {
 // with the same shape the property-by-property path produces.
 fn bool init_function_props(Vm* vm, HObject* func_obj, CompiledFunction* template, HString* name, bool with_proto) {
     Heap* h = vm.heap;
-    if (func_obj.prop_count != 0 || func_obj.prop_capacity < 3 || !ensure_fn_shapes(h)) return false;
+    if (func_obj.prop_count != 0 || func_obj.prop_capacity < 3 || !ensure_fn_shapes(h, func_obj)) return false;
+    // The shapes are rooted at the first function's class word; a function of another class takes
+    // the property-by-property path.
+    if (!hobject::shape_fits(h.get_shape(h.fn_bare_shape), func_obj)) return false;
     TVal[3] vals;
     vals[0].set_fastint((long)template.num_formals);
     vals[1].set_string_borrowed(name);
     uint count = 2;
     if (with_proto) {
-        HObject*? proto_raw = h.alloc_shaped_object(h.fn_proto_shape);
+        HObject*? proto_raw = h.alloc_shaped_object(h.fn_proto_shape, h.object_proto);
         if (catch _e = proto_raw) return false;
         HObject* proto = proto_raw;
-        proto.prototype = h.object_proto;
         proto.flags.has_nondefault_flags = true;
         TVal ctor_tv; ctor_tv.set_object(func_obj);
         h.store_slot_ref(proto, &proto.prop_values()[0], &ctor_tv);

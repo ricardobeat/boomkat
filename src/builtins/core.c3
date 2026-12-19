@@ -4511,7 +4511,7 @@ fn bool register_builtins(EnvRecord* global_env, Heap* heap) {
     //
     // Generator and Intl constructors register before the shared iterator
     // prototype exists; Intl's iterator link is installed just after it does.
-    if (heap.generator_proto != null) heap.generator_proto.prototype = heap.iterator_proto;
+    if (heap.generator_proto != null) heap.set_prototype(heap.generator_proto, heap.iterator_proto);
 
     // Wire constructor functions' [[Prototype]] to Function.prototype.
     // Constructor functions (Object, Number, Function, etc.) are HObjects
@@ -4557,7 +4557,7 @@ fn bool register_builtins(EnvRecord* global_env, Heap* heap) {
     // This is required so that the global object inherits hasOwnProperty, valueOf,
     // toString, etc. from Object.prototype, as mandated by the spec.
     if (heap.object_proto != null) {
-        global_env.bindings.prototype = heap.object_proto;
+        heap.set_prototype(global_env.bindings, heap.object_proto);
     }
 
     flatten_intrinsic_layouts(heap);

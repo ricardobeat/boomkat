@@ -1432,8 +1432,8 @@ fn bool register_function_constructor(EnvRecord* global_env, Heap* heap) {
     // Function.prototype.{apply,call,bind,toString}.
     HObject* op_getter = heap.object_proto___proto___getter;
     HObject* op_setter = heap.object_proto___proto___setter;
-    if (op_getter != null) op_getter.prototype = proto;
-    if (op_setter != null) op_setter.prototype = proto;
+    if (op_getter != null) heap.set_prototype(op_getter, proto);
+    if (op_setter != null) heap.set_prototype(op_setter, proto);
 
     // Add .call method
     HString* call_key = builtin_intern_string(heap, "call");

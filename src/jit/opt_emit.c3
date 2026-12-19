@@ -690,10 +690,11 @@ fn void OptCg.emit_loop_guards(&self, OptBlock* blk, OptBlock* osr = null) {
             a.call.add(sljit_emit_cmp(c, SLJIT_NOT_EQUAL, R2, 0, SLJIT_IMM, l.class_array));
         }
         if (lg.shape != heap::SHAPE_NONE) {
-            // A proxy's shape may match an ordinary object's; the access trusts its slot.
+            // The access trusts its slot, so the object is no proxy, which a nonzero shape's class
+            // word names (hobject::shape_fits).
             if (lg.plain) {
-                self.guard_plain(R1);
-            } else {
+                if (!self.plain_shape(lg.shape)) self.guard_plain(R1);
+            } else if (!self.proxyless_shape(lg.shape)) {
                 a.guard_not_proxy(R1, R2);
             }
             self.guard_shape(R1, lg.shape);
@@ -823,7 +824,8 @@ fn void OptCg.emit_entry_facts(&self, OptBlock* blk) {
         }
         a.unbox_object(R1, R0);
         if (fact.shape != heap::SHAPE_NONE) self.guard_shape(R1, fact.shape);
-        if (fact.plain) self.guard_plain(R1);
+        // A nonzero shape names the class (hobject::shape_fits).
+        if (fact.plain && (fact.shape == heap::SHAPE_NONE || !self.plain_shape(fact.shape))) self.guard_plain(R1);
         if (fact.elem != 0) a.call.add(a.array_or_typed(fact.elem == ELEM_ARRAY_STORE ? a.lay.indexed_named_mask : 0));
         self.exit_calls_clean(blk.pc, OptExit.ENTRY);
     }
@@ -1486,8 +1488,27 @@ fn int OptCg.shape_operand(&self, uint shape, long* w) {
     return R2;
 }
 
-// The shape of the object in `obj` against `shape`, leaving for the baseline code on any other.
-// Uses R2 and R3.
+// The class word (hobject::root_class_word) of every object whose shape is `shape`, into `word`:
+// a nonzero shape names it. False for shape 0 and a shape that is not live.
+fn bool OptCg.shape_class(&self, uint shape, uint* word) {
+    hobject::Shape* sh = shape == 0 ? null : self.h.get_shape(shape);
+    if (sh == null || !sh.rooted) return false;
+    *word = sh.root_class;
+    return true;
+}
+
+// Whether every object of shape `shape` is a plain object (guard_plain).
+fn bool OptCg.plain_shape(&self, uint shape) {
+    uint word;
+    return self.shape_class(shape, &word) && word == hobject::PLAIN_CLASS_WORD;
+}
+
+// Whether no object of shape `shape` is a proxy (Asm.guard_not_proxy).
+fn bool OptCg.proxyless_shape(&self, uint shape) {
+    uint word;
+    return self.shape_class(shape, &word) && !((hobject::ObjFlags)word).exotic_proxyobj;
+}
+
 // The leave for the baseline code unless object `obj` is a plain object: class Object with no
 // exotic or namespace flag. That holds for the object's life, and it passes Asm.guard_plain and the
 // receiver tests of an inherited read (settled_chain_slots, select_chain_slot). Uses R2 and R3.
@@ -1639,7 +1660,7 @@ fn void OptCg.settled_chain_slots(&self, hobject::ICEntry* ic, uint i, Jumps* se
     uint count = 1 + (exact ? 0 : self.retained_cases(ic, e.value, cases[1..]));
     sljit_emit_op1(self.a.c, SLJIT_MOV_U32, R3, 0, SLJIT_MEM | R1, self.a.lay.obj_shape);
     if (exact) self.exit_at(sljit_emit_cmp(self.a.c, SLJIT_NOT_EQUAL | SLJIT_32, R3, 0, SLJIT_IMM, (long)ic.shape_id), i, OptExit.RECEIVER);
-    self.case_slots(cases[:count], e.value, !exact, self.g.nodes[i].plain, settled);
+    self.case_slots(cases[:count], e.value, !exact, self.g.nodes[i].plain, settled, exact);
 }
 
 // The cases of the prototype-read set of `ic` (hobject::ICProtoSet) the code can compare as
@@ -1661,9 +1682,12 @@ fn uint OptCg.retained_cases(&self, hobject::ICEntry* ic, ulong epoch, hobject::
 // The slot address in R0 of the receiver in R1, whose shape R3 holds, for each of `cases`, with a
 // jump to `settled`: an own case (no owner) by its shape alone, an inherited one by its shape
 // (unless not `shaped`) and first prototype, the receiver an ordinary object (known so when
-// `plain`) under the prototype epoch `epoch`, the owner's slot a constant. Every other receiver
-// continues after them with R1 and R3 kept.
-fn void OptCg.case_slots(&self, hobject::ICProtoCase[] cases, ulong epoch, bool shaped, bool plain, Jumps* settled) {
+// `plain`) under the prototype epoch `epoch`, the owner's slot a constant. `exact` says the
+// receiver's shape was proven to be that of the one case. A shape compared or proven names the
+// receiver's class (hobject::shape_fits), so cases whose shapes are all plain objects' need no
+// class test. Every other receiver continues after them with R1 and R3 kept.
+fn void OptCg.case_slots(&self, hobject::ICProtoCase[] cases, ulong epoch, bool shaped, bool plain, Jumps* settled,
+                         bool exact = false) {
     void* c = self.a.c;
     Asm* a = self.a;
     Layout* l = a.lay;
@@ -1680,9 +1704,12 @@ fn void OptCg.case_slots(&self, hobject::ICProtoCase[] cases, ulong epoch, bool 
         sljit_set_label(other, sljit_emit_label(c));
     }
     if (!inherited) return;
+    // A compared or proven shape names the receiver's class (hobject::shape_fits).
+    bool classed = shaped || exact;
+    foreach (&x : cases) if (x.owner != null && !self.plain_shape(x.shape)) classed = false;
     Jumps rest;
     // An ordinary object, no proxy among them; a plain one is known so (OptCg.guard_plain).
-    if (!plain) {
+    if (!plain && !classed) {
         sljit_emit_op1(c, SLJIT_MOV_U32, R0, 0, SLJIT_MEM | R1, 0);
         sljit_emit_op2(c, SLJIT_AND, R0, 0, R0, 0, SLJIT_IMM, l.class_mask | l.plain_exotic_mask);
         rest.add(sljit_emit_cmp(c, SLJIT_NOT_EQUAL, R0, 0, SLJIT_IMM, l.class_object));
@@ -2136,7 +2163,15 @@ fn void OptCg.emit_store_field(&self, uint i, OptNode* n) {
         sljit_emit_op2(c, SLJIT_XOR, R1, 0, rr, 0, k_obj_op(), k_obj_w());
     } else {
         self.field_receiver(n, rr);
-        if (!n.plain) self.guard_ordinary(R1);
+        // Each shape compared below names its objects' class (hobject::shape_fits).
+        bool ordinary = n.plain;
+        for (uint k = 0; k < poly.count && !ordinary; k++) {
+            uint word;
+            if (!self.shape_class(poly.shape[k], &word)) break;
+            if (word != hobject::PLAIN_CLASS_WORD && word != (uint)hobject::ObjClass.REGEXP.ordinal << 16) break;
+            if (k + 1 == poly.count) ordinary = true;
+        }
+        if (!ordinary) self.guard_ordinary(R1);
         if (poly.count > 1) {
             self.select_slot(poly);
             known_slot = true;

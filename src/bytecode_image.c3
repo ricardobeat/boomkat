@@ -308,7 +308,7 @@ fn uint? Reader.literal_shape(&self) {
     uint count = self.count(4)!;
     if (count == 0 || count > 256) return INVALID_IMAGE~;
     HString*[256] keys = {};
-    uint id = 0;
+    uint id = self.heap.plain_root_shape();
     for (uint i = 0; i < count; i++) {
         HString* key = self.hstring()!;
         if (key.is_symbol() || key.is_arridx() || key.is_hidden()) return INVALID_IMAGE~;

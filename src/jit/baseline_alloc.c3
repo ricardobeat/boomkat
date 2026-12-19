@@ -45,6 +45,7 @@ struct InlineAlloc {
     long copy_from;
     uint array_inline;   // the inline literal array capacity, or 0 for an object
     long proto_off;      // the Heap field holding the prototype, or NEW_OBJECT_PROTO
+    long shape_off;      // the Heap field holding the shape, instead of shape_id, or 0
     long fill_off;       // where the undefined slots start
     uint fill_count;
     NewSite* site;       // an armed site whose pool, gc and prop_capacity replace those above
@@ -55,7 +56,7 @@ const long PROTO_ON_STACK = -1;
 
 // The allocation the current instruction makes, or false for one the helper keeps.
 // The plain object an inlined constructor builds (heap.alloc_plain_object), with room for
-// `capacity` properties (vm::constructor_inline_capacity).
+// `capacity` properties (vm::constructor_inline_capacity), at the root shape (Heap.set_prototype).
 fn InlineAlloc Asm.plain_object_plan(&self, uint capacity = hobject::INLINE_PROPS) {
     Layout* l = self.lay;
     hobject::ObjFlags flags = hobject::plain_object_flags(true);
@@ -63,7 +64,7 @@ fn InlineAlloc Asm.plain_object_plan(&self, uint capacity = hobject::INLINE_PROP
     uint shaped = capacity > hobject::INLINE_PROPS ? capacity - hobject::INLINE_PROPS : 0;
     long pool = shaped != 0 ? l.heap_pool_shaped + (long)(shaped - 1) * l.pool_size : l.heap_pool_plain;
     return { .pool = pool, .flags = (uint)flags, .gc = (uint)hobject::plain_object_gc(false, shaped),
-             .prop_capacity = capacity, .proto_off = PROTO_ON_STACK };
+             .prop_capacity = capacity, .proto_off = PROTO_ON_STACK, .shape_off = l.heap_object_root };
 }
 
 fn bool Asm.inline_alloc_plan(&self, InlineAlloc* p) {
@@ -72,7 +73,8 @@ fn bool Asm.inline_alloc_plan(&self, InlineAlloc* p) {
     switch (self.w.op) {
         case NEWOBJ:
             *p = { .pool = l.heap_pool_plain, .gc = (uint)hobject::plain_object_gc(false, 0),
-                   .prop_capacity = hobject::INLINE_PROPS, .proto_off = l.heap_object_proto };
+                   .prop_capacity = hobject::INLINE_PROPS, .proto_off = l.heap_object_proto,
+                   .shape_off = l.heap_object_root };
         case NEWOBJ_SHAPE:
             uint shape_id = self.w.get_bc();
             hobject::Shape* shape = self.hp.get_shape(shape_id);
@@ -156,7 +158,12 @@ fn void Asm.emit_inline_alloc(&self, InlineAlloc* p, Jumps* slow) {
         sljit_emit_op1(c, SLJIT_MOV, R1, 0, m | self.heap, p.proto_off);
     }
     sljit_emit_op1(c, SLJIT_MOV, m | R0, l.obj_proto, R1, 0);
-    sljit_emit_op1(c, SLJIT_MOV_U32, m | R0, l.obj_shape, SLJIT_IMM, (long)p.shape_id);
+    if (p.shape_off != 0) {
+        sljit_emit_op1(c, SLJIT_MOV_U32, R1, 0, m | self.heap, p.shape_off);
+        sljit_emit_op1(c, SLJIT_MOV_U32, m | R0, l.obj_shape, R1, 0);
+    } else {
+        sljit_emit_op1(c, SLJIT_MOV_U32, m | R0, l.obj_shape, SLJIT_IMM, (long)p.shape_id);
+    }
     sljit_emit_op1(c, SLJIT_MOV_U32, m | R0, l.obj_prop_count, SLJIT_IMM, (long)p.prop_count);
     sljit_emit_op1(c, SLJIT_MOV_U32, m | R0, l.obj_array_size, SLJIT_IMM, (long)p.array_size);
     sljit_emit_op1(c, SLJIT_MOV_U32, m | R0, l.obj_array_used, SLJIT_IMM, (long)p.array_used);

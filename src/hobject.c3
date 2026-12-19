@@ -1784,6 +1784,11 @@ fn void HObject.make_shape_private(&self, heap::Heap* h) {
     $endif
     hobject::Shape* ns = owned ? cur : shape_flatten(cur, 0, h);
     if (ns == null) return;
+    // A copy of shape 0 names no class yet.
+    if (!owned) {
+        ns.root_class = root_class_word(self);
+        ns.rooted = true;
+    }
 
     uint old_slot = (uint)self.shape_id;
     uint slot = h.alloc_shape_slot();
@@ -1823,10 +1828,11 @@ fn bool HObject.retransition_flags(&self, uint idx, PropFlags new_flags, heap::H
     }
     if (seen != count) return false;
     flags[idx] = new_flags;
-    uint id = 0;
+    uint id = h.object_root_shape(self);
+    if (id == heap::SHAPE_NONE) return false;
     for (uint i = 0; i < count; i++) {
         id = h.transition_shape_new_flags(id, keys[i], flags[i]);
-        if (id == heap::SHAPE_NONE || id == 0) return false;
+        if (id == heap::SHAPE_NONE) return false;
         Shape* ns = h.shapes[id];
         if (ns.dict || ns.parent == PRIVATE_SHAPE_PARENT) return false;
     }
@@ -2396,7 +2402,10 @@ fn bool HObject.put_prop_new(&self, void* key, TVal val, PropFlags pflags, heap:
     // shape's hash table stays unbuilt until the first lookup needs it.
     uint dictionary_min = self.gc.computed_names
         ? heap::SHAPE_COMPUTED_MIN_PROPS : heap::SHAPE_SOLITARY_MIN_PROPS;
-    uint new_shape_id = h.transition_shape_new_flags(self.shape_id, key, pflags, dictionary_min);
+    // An object at shape 0 starts from the root shape of its class.
+    uint from_shape = self.shape_id != 0 ? self.shape_id : h.object_root_shape(self);
+    uint new_shape_id = from_shape == heap::SHAPE_NONE ? heap::SHAPE_NONE
+        : h.transition_shape_new_flags(from_shape, key, pflags, dictionary_min);
     if (new_shape_id == heap::SHAPE_NONE) {
         // The shape pool is exhausted. Storing the value anyway would leave
         // a property the shape never records, so it would read back as
@@ -2488,6 +2497,7 @@ fn bool HObject.delete_prop(&self, void* key, heap::Heap* h) {
         // neighbour's value.
         Shape* ns = shape_create(new_count, 0, PRIVATE_SHAPE_PARENT, null, h);
         if (ns == null) return false;
+        shape_copy_root(ns, self.get_shape(h));
         uint slot = h.alloc_shape_slot();
         if (slot == heap::SHAPE_NONE) {
             shape_free(ns, h);
@@ -3549,6 +3559,31 @@ struct Shape {
     uint      dict_seen;
     uint      dict_calm;
     uint      dict_voided;
+    // The class word (root_class_word) of every object on this shape. A nonzero shape descends
+    // from the root shape of one class word (Heap.root_shape), and each shape made from another
+    // copies it, so a shape check proves it. Unset only on shape 0.
+    uint      root_class;
+    bool      rooted;
+}
+
+// The ObjFlags bits a shape determines: the class and the exotic behaviours generated code
+// tests besides it (array, string object, arguments, proxy, module namespace).
+const uint ROOT_CLASS_MASK = (0x3Fu << 16) | (1u << 12) | (1u << 13) | (1u << 14) | (1u << 15) | (1u << 28);
+
+macro uint root_class_word(HObject* obj) => (uint)obj.flags & ROOT_CLASS_MASK;
+
+// The class word of an ordinary object.
+const uint PLAIN_CLASS_WORD = (uint)ObjClass.OBJECT.ordinal << 16;
+
+// Give `dst` the class word of `src`.
+fn void shape_copy_root(Shape* dst, Shape* src) @inline {
+    dst.root_class = src.root_class;
+    dst.rooted = src.rooted;
+}
+
+// True when `sh`, a live shape, may describe `obj`: it is rooted at the object's class word.
+fn bool shape_fits(Shape* sh, HObject* obj) @inline {
+    return sh.rooted && sh.root_class == root_class_word(obj);
 }
 
 // How many inherited reads in a row must find a dictionary's keys unchanged before one is
@@ -3618,6 +3653,7 @@ fn Shape* shape_extend(Shape* parent, uint parent_id, void* new_key, PropFlags f
     uint offset = parent.offset + parent.own_count;
     Shape* ns = shape_create(1, offset, parent_id, parent, h);
     if (ns == null) return null;
+    shape_copy_root(ns, parent);
 
     ns.props()[0].key.set(h, (HString*)new_key);
     ns.props()[0].flags = flags;
@@ -3632,6 +3668,7 @@ fn Shape* shape_flatten(Shape* src, uint capacity, heap::Heap* h) {
     Shape* ns = shape_create(capacity > count ? capacity : count, 0, PRIVATE_SHAPE_PARENT, null, h);
     if (ns == null) return null;
     ns.own_count = count;
+    shape_copy_root(ns, src);
 
     ShapeProperty* new_sp = ns.props();
     for (Shape* walk = src; walk != null; walk = walk.parent_shape) {
@@ -4254,8 +4291,10 @@ fn bool HObject.append_cached_prop_grow(&self, ICEntry* ic, TVal val, heap::Heap
 // again by the same transition. Bindings have no prototype to consult.
 fn void ic_fill_declare(ICEntry* ic, HObject* bindings, void* key,
                         uint from_shape, uint to_shape, heap::Heap* h) {
+    // Bindings at shape 0 took their first key from their class's root shape (HObject.put_prop_new).
+    uint parent = from_shape != 0 ? from_shape : h.object_root_shape(bindings);
     if (bindings.prototype != null || bindings.prop_hash != null
-        || h.lookup_transition(from_shape, key, (char)PROP_FLAGS_WE) != to_shape) return;
+        || h.lookup_transition(parent, key, (char)PROP_FLAGS_WE) != to_shape) return;
     if (bindings.prop_count > HASH_MIN_PROPS) {
         Shape* next = h.get_shape(to_shape);
         if (next == null || !next.shared) return;
@@ -4273,7 +4312,10 @@ fn void ic_fill_declare(ICEntry* ic, HObject* bindings, void* key,
 fn bool ic_fill_absent_put(ICEntry* ic, HObject* receiver, void* key,
                            uint receiver_shape_id, uint next_shape_id,
                            uint recycle_epoch, heap::Heap* h) {
-    if (h.lookup_transition(receiver_shape_id, key, (char)PROP_FLAGS_WEC) != next_shape_id) return false;
+    // An object at shape 0 took its first key from its root shape (HObject.put_prop_new). A hit
+    // needs a plain receiver, whose root that is.
+    uint from_shape = receiver_shape_id != 0 ? receiver_shape_id : h.plain_root_shape();
+    if (h.lookup_transition(from_shape, key, (char)PROP_FLAGS_WEC) != next_shape_id) return false;
     if (receiver.prop_count >= HASH_MIN_PROPS) {
         Shape* next = h.get_shape(next_shape_id);
         if (next == null || !next.shared) return false;

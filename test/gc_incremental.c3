@@ -661,7 +661,7 @@ fn void test_native_row_batch_progress() {
         ObjectRoot rows_root;
         h.push_object_root(&rows_root, rows);
         for (uint i = 0; i < 200; i++) {
-            HObject* row = h.alloc_shaped_object(layout.shape_id)!!;
+            HObject* row = h.alloc_shaped_object(layout.shape_id, layout.prototype)!!;
             for (uint slot = 0; slot < 9; slot++) {
                 TVal value; value.set_fastint((long)(batch + i + slot));
                 h.store_slot_ref(row, &row.prop_values()[slot], &value);

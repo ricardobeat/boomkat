@@ -186,6 +186,7 @@ RESET_HELPERS = {
     "self.drain_catcher_pool()": ("src/heap.c3", "Heap.drain_catcher_pool", "self"),
     "self.free_module_cache()": ("src/heap.c3", "Heap.free_module_cache", "self"),
     "self.init_transition_table()": ("src/heap.c3", "Heap.init_transition_table", "self"),
+    "self.init_root_table()": ("src/heap.c3", "Heap.init_root_table", "self"),
     "hobject::env_pool_teardown(self)": ("src/hobject.c3", "env_pool_teardown", "h"),
     "env::env_pool_teardown(h)": ("src/env.c3", "env_pool_teardown", "h"),
     "esm::free_defined_modules(self)": ("src/module.c3", "free_defined_modules", "heap"),
