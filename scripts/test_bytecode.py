@@ -106,6 +106,16 @@ def main():
         for runner in RUNNERS:
             assert run([runner, wide_image]).stdout == b'wide and GC passed\n'
             checks += 1
+        # Classic scripts defer function bodies; an image must hold them all.
+        script = tmp / 'script.js'
+        script.write_text('function outer(a) { function inner(b) { return a + b; } return inner; }\n'
+                          'var twice = (function () { return function (x) { return x * 2; }; })();\n'
+                          'print(twice(outer(20)(1)));\n')
+        script_image = tmp / 'script.bk'
+        run([GEN, '--script', '--compile', script_image, script])
+        for runner in RUNNERS:
+            assert run([runner, script_image]).stdout == b'42\n'
+            checks += 1
         for source in ['with ({}) {}', 'function f(a,a) {}', 'missing = 1;',
                        'var x = 077;', 'delete missing;', 'return 1;',
                        "import x from './x.js';", "export {x} from './x.js';",

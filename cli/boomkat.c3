@@ -446,6 +446,8 @@ fn int compile_bytecode_file(Heap* hp, char[] source, String path, String output
         module_def.star_exports.free(); module_def.req_modules.free();
         module_def.func_decls.free();
     }
+    compiler::set_compile_eagerly(true);
+    defer compiler::set_compile_eagerly(false);
     CompiledFunction*? compiled = script
         ? compiler::compile(&lex, hp)
         : compiler::compile_module(&lex, hp, (char[])path, &module_def);

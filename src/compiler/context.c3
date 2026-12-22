@@ -300,9 +300,15 @@ bool g_disable_optimize = false;
 
 fn void set_disable_optimize(bool v) { g_disable_optimize = v; }
 
+// Set while compiling a bytecode image, which must hold every body: its runner may have no
+// compiler to materialize a deferred one.
+bool g_compile_eagerly = false;
+
+fn void set_compile_eagerly(bool v) { g_compile_eagerly = v; }
+
 // Function bodies are deferred only where the compiler compiles them as templates. Trace
 // builds and --no-optimize compile a recorded body as empty, so they never defer.
-fn bool defer_functions_allowed() { return !$feat(TRACE_VM) && !g_disable_optimize; }
+fn bool defer_functions_allowed() { return !$feat(TRACE_VM) && !g_disable_optimize && !g_compile_eagerly; }
 
 
 // ============================================================================
