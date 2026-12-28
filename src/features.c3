@@ -18,7 +18,7 @@ $featdef INTL_COLLATOR;
 $featdef INTL_FULL;
 $featdef MEMBER_STRICT;
 $featdef NONANBOX;
-$featdef NO_ASYNC_GENERATORS;
+$featdef NO_ASYNC;
 $featdef NO_BIGINT;
 $featdef NO_BUFFERS;
 $featdef NO_COLLECTIONS;
@@ -56,7 +56,7 @@ const bool SHARED_MEMORY = !$feat(NO_SHARED_MEMORY);
 const bool TYPESCRIPT = !$feat(NO_TYPESCRIPT);
 const bool JSX = !$feat(NO_JSX);
 const bool MODULE_LOADING = !$feat(NO_MODULE_LOADING);
-const bool ASYNC_GENERATORS = !$feat(NO_ASYNC_GENERATORS);
+const bool ASYNC = !$feat(NO_ASYNC);
 const bool SOURCE_COMPILER = !$feat(BYTECODE_ONLY);
 // The test262 host globals ($262, __evalScript, __detachArrayBuffer) are a
 // runtime opt-in, but only a source-evaluating profile or the harness can turn
@@ -71,7 +71,7 @@ const bool PROXY = !$feat(NO_PROXY);
 const bool NORMALIZE = !$feat(NO_NORMALIZE);
 const bool STRICT_ONLY = $feat(STRICT_ONLY);
 const bool EXTENDED_BUILTINS = !$feat(CORE_BUILTINS_ONLY);
-const bool ALL_OPTIONAL = EXTENDED_BUILTINS && ITERATOR_HELPERS && BIGINT && WEAKREF && SHARED_MEMORY && MODULE_LOADING && ASYNC_GENERATORS && REGEXP && COLLECTIONS && BUFFERS && PROXY && NORMALIZE;
+const bool ALL_OPTIONAL = EXTENDED_BUILTINS && ITERATOR_HELPERS && BIGINT && WEAKREF && SHARED_MEMORY && MODULE_LOADING && ASYNC && REGEXP && COLLECTIONS && BUFFERS && PROXY && NORMALIZE;
 
 macro validate_dependencies() {
     $assert SOURCE_COMPILER || !MODULE_LOADING : "BYTECODE_ONLY requires NO_MODULE_LOADING";

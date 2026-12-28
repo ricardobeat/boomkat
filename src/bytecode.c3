@@ -2216,12 +2216,12 @@ macro bool CompiledFunction.is_arrow(&self) {
 
 // Returns `true` when the function is a generator.
 macro bool CompiledFunction.is_generator(&self) {
-    return features::ASYNC_GENERATORS && self.flags.is_generator;
+    return features::ASYNC && self.flags.is_generator;
 }
 
 // Returns `true` when the function is async.
 macro bool CompiledFunction.is_async(&self) {
-    return features::ASYNC_GENERATORS && self.flags.is_async;
+    return features::ASYNC && self.flags.is_async;
 }
 
 // ECMA-262 [[HasTLA]]: this body contains a top-level `await`, so its
@@ -2233,19 +2233,19 @@ fn bool CompiledFunction.has_tla(&self) {
 // Returns `true` when the function was written with a syntactic `*`
 // (`function*`, `async function*`, or a `*`/`async *` method).
 macro bool CompiledFunction.is_user_generator(&self) {
-    return features::ASYNC_GENERATORS && self.flags.is_user_generator;
+    return features::ASYNC && self.flags.is_user_generator;
 }
 
 // Returns `true` for an async generator, meaning `async function*` or
 // `async *m(){}`, which is `async` together with a syntactic `*`.
 macro bool CompiledFunction.is_async_gen(&self) {
-    return features::ASYNC_GENERATORS && self.flags.is_async && self.flags.is_user_generator;
+    return features::ASYNC && self.flags.is_async && self.flags.is_user_generator;
 }
 
 // Returns `true` for a sync GeneratorFunction, meaning `function*` or `*m(){}`:
 // a syntactic `*` without `async`.
 macro bool CompiledFunction.is_sync_generator(&self) {
-    return features::ASYNC_GENERATORS && self.flags.is_user_generator && !self.flags.is_async;
+    return features::ASYNC && self.flags.is_user_generator && !self.flags.is_async;
 }
 
 // Returns `true` when the function can be used as a constructor.

@@ -382,7 +382,7 @@ macro init_builtin_handlers() {
         builtin_dispatch_table[Builtin.REGEXP_PROTO_COMPILE.ordinal] = &builtin_regexp_proto_compile;
     $endif
 
-    $if features::ASYNC_GENERATORS:
+    $if features::ASYNC:
         builtin_dispatch_table[Builtin.PROMISE_RESOLVE_CALLBACK.ordinal] = &builtin_promise_resolve_callback;
         builtin_dispatch_table[Builtin.PROMISE_REJECT_CALLBACK.ordinal] = &builtin_promise_reject_callback;
         builtin_dispatch_table[Builtin.PROMISE_ALL_RESOLVE_ELEMENT.ordinal] = &builtin_promise_all_resolve_element;
@@ -428,7 +428,7 @@ macro init_builtin_handlers() {
         builtin_dispatch_table[Builtin.ASYNC_GEN_YRET_REJECT.ordinal] = &builtin_async_gen_yret_reject;
     $endif
 
-    $if features::EXTENDED_BUILTINS && features::ASYNC_GENERATORS:
+    $if features::EXTENDED_BUILTINS && features::ASYNC:
         builtin_dispatch_table[Builtin.DISPOSABLE_ASYNC_STEP.ordinal] = &builtin_disposable_async_step;
         builtin_dispatch_table[Builtin.DISPOSABLE_ASYNC_STEP_REJECT.ordinal] = &builtin_disposable_async_step_reject;
         builtin_dispatch_table[Builtin.PROMISE_ALLSETTLED_RESOLVE_ELEMENT.ordinal] = &builtin_promise_allsettled_resolve_element;

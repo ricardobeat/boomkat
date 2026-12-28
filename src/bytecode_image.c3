@@ -33,7 +33,7 @@ macro uint opcode_signature() @const {
 const uint OPCODE_SIGNATURE = opcode_signature();
 const uint CAPABILITIES = (features::ITERATOR_HELPERS ? 1 : 0)
     | (features::BIGINT ? 2 : 0) | (features::WEAKREF ? 4 : 0)
-    | (features::SHARED_MEMORY ? 8 : 0) | (features::ASYNC_GENERATORS ? 16 : 0)
+    | (features::SHARED_MEMORY ? 8 : 0) | (features::ASYNC ? 16 : 0)
     | (features::REGEXP ? 32 : 0) | (features::COLLECTIONS ? 64 : 0)
     | (features::BUFFERS ? 128 : 0) | (features::PROXY ? 256 : 0)
     | (features::NORMALIZE ? 512 : 0) | (features::STRICT_ONLY ? 1024 : 0)
@@ -375,7 +375,7 @@ fn CompiledFunction*? decode(Heap* heap, char[] bytes, Vec{ModuleDecl}* declarat
         if (features::STRICT_ONLY && (flags & 0x80) == 0) return INVALID_IMAGE~;
         f.flags = (FuncFlags)flags;
         f.flags.htype = HType.OBJECT;
-        if (!features::ASYNC_GENERATORS && (f.flags.is_async || f.flags.is_generator || f.flags.is_user_generator)) return INVALID_IMAGE~;
+        if (!features::ASYNC && (f.flags.is_async || f.flags.is_generator || f.flags.is_user_generator)) return INVALID_IMAGE~;
         uint call_flags = r.word()!;
         if (call_flags > ushort::max) return INVALID_IMAGE~;
         f.call_flags = (CallFlags)(ushort)(call_flags & ~TRANSIENT_CALL_FLAGS_MASK);

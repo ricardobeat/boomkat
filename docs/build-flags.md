@@ -27,6 +27,7 @@ Compile-time feature flags (`-D <FLAG>`) and compiler options used across target
 | `NO_INTL_NAMES` | Disable `Intl.DisplayNames` |
 | `TEMPORAL` | Enable `Temporal` |
 | `CORE_BUILTINS_ONLY` | Restrict built-ins to the minimal core set |
+| `NO_ASYNC` | Omit async functions, generators, `Promise`, top-level await, and dynamic `import()` |
 | `NO_BIGINT` | Omit `BigInt` |
 | `NO_BUFFERS` | Omit `ArrayBuffer`, `TypedArray`, and `DataView` |
 | `NO_COLLECTIONS` | Omit `Map`, `Set`, `WeakMap`, and `WeakSet` |
