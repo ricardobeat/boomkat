@@ -57,5 +57,10 @@ function main() {
   a.forEach(x => x);
   check(x, "outer");
   check([[1, 2], [3]].map(r => r.reduce((p, q) => p + q, 0)).join(), "3,3");
+  // Nor overwrite a captured outer binding of the same name (issue 4).
+  function captured(v) { ["x"].forEach(v => 0); return () => v; }
+  check(captured(1)(), 1);
+  function deferred(v) { ["x"].forEach(v => 0); function g() { let v; } return v; }
+  check(deferred(1), 1);
 }
 main();
