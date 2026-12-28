@@ -62,8 +62,6 @@ jobs:
             runner: ubuntu-24.04-arm
           - platform: macos-arm64
             runner: macos-15
-          - platform: macos-x64
-            runner: macos-15
           - platform: windows-x64
             runner: windows-2025
     steps:
@@ -93,18 +91,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ '${{ matrix.platform }}' == macos-x64 ]]; then
-            cat > "$RUNNER_TEMP/cc-macos-x64" <<'CC'
-          #!/bin/sh
-          exec clang -arch x86_64 "$@"
-          CC
-            chmod +x "$RUNNER_TEMP/cc-macos-x64"
-            export MACOSX_DEPLOYMENT_TARGET=15.0
-            c3c build boomkat --target macos-x64 --cc "$RUNNER_TEMP/cc-macos-x64" --macos-min-version 15.0 -z -exported_symbols_list -z scripts/no_exports.exp
-            c3c build boomkat-full-icu --target macos-x64 --cc "$RUNNER_TEMP/cc-macos-x64" --macos-min-version 15.0 -z -exported_symbols_list -z scripts/no_exports.exp
-            c3c build boomkat_slim --target macos-x64 --cc "$RUNNER_TEMP/cc-macos-x64" --macos-min-version 15.0 -z -exported_symbols_list -z scripts/no_exports.exp -z -x -z -dead_strip
-            c3c build boomkat_static --target macos-x64 --cc "$RUNNER_TEMP/cc-macos-x64" --macos-min-version 15.0
-          elif [[ '${{ matrix.platform }}' == macos-arm64 ]]; then
+          if [[ '${{ matrix.platform }}' == macos-arm64 ]]; then
             export MACOSX_DEPLOYMENT_TARGET=15.0
             c3c build boomkat --macos-min-version 15.0 -z -Wl,-exported_symbols_list,scripts/no_exports.exp
             c3c build boomkat-full-icu --macos-min-version 15.0 -z -Wl,-exported_symbols_list,scripts/no_exports.exp
@@ -144,9 +131,7 @@ jobs:
             test "$(printf 'print(typeof Intl); print(typeof Temporal)\n' | "$binary")" = $'undefined\nundefined'
           done
           test "$(printf 'print(typeof Intl); print(typeof Temporal); print(typeof Intl.Collator); print(new Intl.NumberFormat("de").resolvedOptions().locale)\n' | out/boomkat-full-icu)" = $'object\nobject\nfunction\nde'
-          if [[ '${{ matrix.platform }}' == macos-x64 ]]; then
-            clang -arch x86_64 -std=c99 -Iinclude test/capi/smoke.c out/boomkat.a -o out/lib_smoke
-          elif [[ '${{ matrix.platform }}' == macos-arm64 ]]; then
+          if [[ '${{ matrix.platform }}' == macos-arm64 ]]; then
             clang -std=c99 -Iinclude test/capi/smoke.c out/boomkat.a -o out/lib_smoke
           else
             cc -std=c99 -Iinclude test/capi/smoke.c out/boomkat.a -lm -ldl -o out/lib_smoke
