@@ -5,6 +5,10 @@ of commits since the previous release. Newest first.
 
 ## [Unreleased]
 
+- Calls and returns dispatch without a stack frame: the threaded call gate
+  charges the interrupt budget inline and leaves the poll to the switch, the
+  way the backward-branch gate already did
+
 ## [0.3.3] - 2026-12-28 · 4 commits
 
 - Fixed a compiler crash when allocating a class binding runs out of memory;

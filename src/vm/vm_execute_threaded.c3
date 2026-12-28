@@ -664,9 +664,18 @@ fn TVal th_undefined() @private @inline {
 // an interrupt poll is due (vm_call_poll_due), or the burst has entered
 // TH_CALL_BURST calls without returning to the switch.
 macro bool th_call_gate(ColdCtx* cold) @private {
-    Vm* vm = cold.vm;
-    if (vm.heap.gc_safepoint_due(true)) { opprof_bail(GATE_GC); return true; }
-    if (vm_call_poll_due(vm.heap)) { opprof_bail(GATE_INTERRUPT); return true; }
+    heap::Heap* h = cold.vm.heap;
+    if (h.gc_safepoint_due(true)) { opprof_bail(GATE_GC); return true; }
+    // Charge the interrupt budget here but leave the poll itself to the switch,
+    // the way th_bwd_edge_bails does: a call to Heap.poll_interrupt inside the
+    // gate is the only non-tail call in th_call, th_call_var, th_call_global and
+    // th_ret, and it frames all four (six stp/ldp pairs) on every call and
+    // return dispatch for a path embedded hosts alone ever take. Bailing on the
+    // latched flag keeps the poll cadence: the switch clears interrupt_due.
+    if (h.capi_interrupt_fn != null || h.capi_runtime != null) {
+        vm_charge_interrupt(h);
+        if (h.interrupt_due) { opprof_bail(GATE_INTERRUPT); return true; }
+    }
     if (++cold.call_burst < TH_CALL_BURST) return false;
     cold.call_burst = 0;
     opprof_bail(GATE_BURST);
