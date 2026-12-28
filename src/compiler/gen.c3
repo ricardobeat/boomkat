@@ -3653,6 +3653,7 @@ fn Val? CompilerContext.gen_class(&self, uint n) {
     uint saved_scope = self.scope_depth;
     ushort name_reg = REG_NONE;
     uint name_idx = 0;
+    uint name_scope = 0;
     if (decl) {
         self.check_lexical_redeclares_param(name)!;
         name_reg = self.declare_ast_lexical(name, LET, id != 0 ? id : n);
@@ -3670,15 +3671,23 @@ fn Val? CompilerContext.gen_class(&self, uint n) {
         self.inferred_name = {};
     }
     if (name_reg != REG_NONE) {
+        // A failed scope-stack or name-index allocation can leave no entry,
+        // or expose an outer same-named binding. finish() has not run yet.
+        if (self.lexer.err_msg[0] != 0) return COMPILE_ERROR~;
+        ScopeEntry* entry = self.scope_entry(name);
+        if (entry == null || entry.reg != name_reg) return self.fail("class binding could not be declared")~;
+        // Class elements may grow the scope stack; retain an index, not a pointer.
+        name_scope = (uint)(entry - self.scope_stack);
         // Heritage runs with the inner class name still uninitialized.
-        self.scope_entry(name).is_tdz = true;
+        entry.is_tdz = true;
     }
     self.gen_line(id != 0 ? tree.end_tok.data[id] : tree.main_tok.data[n]);
     self.emit_simple(Opcode.PUSH_LEX);
     if (name_reg != REG_NONE) self.emit_a_bc(Opcode.INITTZ, 0, name_idx);
     ushort result = self.gen_class_body(name, tree.main_tok.data[n], !decl,
         name_reg, name_idx, is_default_export: decl && id == 0, ast_node: n)!;
-    if (name_reg != REG_NONE) self.scope_entry(name).is_tdz = false;
+    if (self.lexer.err_msg[0] != 0) return COMPILE_ERROR~;
+    if (name_reg != REG_NONE) self.scope_stack[name_scope].is_tdz = false;
     if (decl) self.emit_a_bc(Opcode.PUTLEX, (uint)name_reg, name_idx);
     self.pop_scope_to(saved_scope);
     self.call_prop_obj_reg = REG_NONE;

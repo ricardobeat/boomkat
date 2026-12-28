@@ -459,6 +459,12 @@
       ],
       "opt": "O0"
     },
+    "compiler_scope_failures": {
+      "type": "executable",
+      "safe": true,
+      "sources": [ "src", "test/compiler_scope_failures.c3" ],
+      "opt": "O0"
+    },
     "promise_failures": {
       "type": "executable",
       "safe": true,

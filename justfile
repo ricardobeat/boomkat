@@ -601,3 +601,8 @@ test-api:
 test-c3-api:
     c3c build embedding_lifecycle --build-dir out/build/embedding_lifecycle
     ./out/embedding_lifecycle
+
+# Class compilation must propagate scope-allocation failures without touching an outer binding.
+test-compiler-scope-failures:
+    c3c build compiler_scope_failures --build-dir out/build/compiler_scope_failures
+    ./out/compiler_scope_failures
