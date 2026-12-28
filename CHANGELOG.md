@@ -5,6 +5,11 @@ of commits since the previous release. Newest first.
 
 ## [Unreleased]
 
+- Smaller inline caches (up to a third less memory, power-of-two entries);
+  peak RSS: pdfjs -20%, code-load -15%, mandreel -13%
+- Non-interned string `===`/`==` stays in threaded dispatch
+- Renamed no-NaN-boxing build to `out/boomkat_nonanbox`
+
 ## [0.3.4] - 2026-12-28 · 6 commits
 
 - Calls and returns dispatch without a stack frame: the threaded call gate
