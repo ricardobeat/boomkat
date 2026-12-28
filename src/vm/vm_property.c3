@@ -1469,7 +1469,7 @@ fn TVal? dispatch_property(Dispatch* ds, Opcode op, TVal* ra, TVal* rb, TVal* rc
                     // inherited accessor or read-only element first.
                     if (is_int_idx && idx_long >= 0 && idx_long < 0xFFFFFFFFL && idx_long < 0x1000000L
                         && (hobj.dense_idx_present((uint)idx_long)
-                            || hobj.index_store_unshadowed(vm.heap))) {
+                            || hobj.dense_store_defines((uint)idx_long, vm.heap))) {
                         uint idx = (uint)idx_long;
                         // A named entry promoted by defineProperty owns the
                         // index, so the named path below must run the full
@@ -2165,8 +2165,13 @@ fn TVal? dispatch_property(Dispatch* ds, Opcode op, TVal* ra, TVal* rb, TVal* rc
                                 }
                                 return (TVal){};
                             }
-                            // No accessor, no non-writable data on chain: insert new property
-                            if (hobj.flags.extensible) {
+                            // No accessor, no non-writable data on chain: insert new property,
+                            // unless the receiver cannot take it: one not extensible, or an array
+                            // whose length cannot grow to cover the index (§10.4.2.1 step 3.f).
+                            bool length_fixed = hobj.flags.exotic_array && !hobj.flags.array_len_writable
+                                && key != null && ((HString*)key).is_arridx()
+                                && ((HString*)key).array_index() >= *hobj.array_len_ptr();
+                            if (hobj.flags.extensible && !length_fixed) {
                                 // This path established that the key is absent
                                 // from the receiver and its first holder on the
                                 // chain, if any, is a writable data property, so
@@ -2189,8 +2194,8 @@ fn TVal? dispatch_property(Dispatch* ds, Opcode op, TVal* ra, TVal* rb, TVal* rc
                                         incoming_shape_id, hobj.shape_id, recycle_epoch, ds.vm.heap);
                                 }
                             } else {
-                                // ES2026 §10.1.6.3: if O is not extensible, throw TypeError
-                                // in strict code; sloppy drops the write silently.
+                                // ES2026 §10.1.6.3, §10.4.2.1: if O cannot take the property,
+                                // throw TypeError in strict code; sloppy drops the write silently.
                                 if (ds.act.func != null && ((CompiledFunction*)ds.act.func).is_strict()) {
                                     if (!vm_throw_error(vm, vm.heap.type_err_proto, "Cannot add property to non-extensible object", ds.act, &ds.curr_pc, &ds.needs_restart)) {
                                         return VM_ERROR~;

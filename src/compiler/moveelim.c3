@@ -589,6 +589,10 @@ fn void moveelim_compute_liveness(Instruction* code, uint code_count, RegSet* li
 
             // Explicit branch/jump successor.
             switch (op) {
+                case Opcode.HOF_GUARD:
+                case Opcode.HOF_ELEM:
+                    // Success skips the JUMP. Failure reaches it by fallthrough.
+                    if (ii + 2 < code_count) new_out.union_with(&live_in[ii + 2]);
                 case Opcode.JUMP:
                 case Opcode.BREAK:
                 case Opcode.CONTINUE: {

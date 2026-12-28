@@ -300,6 +300,9 @@ fn int fusion_conditional_branch_target(Instruction* code, uint j) {
     Instruction ins = code[j];
     int off;
     switch (ins.op) {
+        case Opcode.HOF_GUARD:
+        case Opcode.HOF_ELEM:
+            off = 1; // Success skips the following JUMP.
         case Opcode.IF_TRUE:
         case Opcode.IF_FALSE:
             off = ins.get_sbc();
@@ -401,13 +404,17 @@ fn bool fusion_reg_read_before_write(Instruction* code, uint from, uint to, uint
 // skips it miscompiles a trigger on one arm of a branch whose consumer is the
 // join point. Every pc-relative form belongs in the switch below: JUMP/BREAK/
 // CONTINUE (WIDE_SABC), IF_TRUE/IF_FALSE (A_SBX), the JMP_* family (8-bit
-// offset in A), and TRY's catch and finally offsets. A finally's ENDFINALLY is
-// found by a runtime scan and is never a fusion target, so it needs no arm.
+// offset in A), the HOF success edges and TRY's catch and finally offsets.
+// A finally's ENDFINALLY is found by a runtime scan and is never a fusion
+// target, so it needs no arm.
 fn void build_jump_targets(Instruction* code, uint code_count, bool* jump_targets) {
     for (uint i = 0; i < code_count; i++) { jump_targets[i] = false; }
     for (uint i = 0; i < code_count; i++) {
         Instruction ins = code[i];
         switch (ins.op) {
+            case Opcode.HOF_GUARD:
+            case Opcode.HOF_ELEM:
+                if (i + 2 < code_count) jump_targets[i + 2] = true;
             case Opcode.JUMP:
             case Opcode.BREAK:
             case Opcode.CONTINUE: {

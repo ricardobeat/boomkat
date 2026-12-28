@@ -2052,6 +2052,14 @@ macro bool HObject.index_store_unshadowed(&self, heap::Heap* h) {
     return p == h.index_clean_proto || p == null || proto_chain_index_free(p);
 }
 
+// True when a [[Set]] of the absent element `idx` of an array defines it on the array (§10.1.9.2
+// OrdinarySetWithOwnDescriptor, §10.4.2.1 ArrayDefineOwnProperty): the array is extensible, an
+// index at or past the length finds the length writable, and nothing on the chain intercepts it.
+macro bool HObject.dense_store_defines(&self, uint idx, heap::Heap* h) {
+    return self.flags.extensible && (idx < *self.array_len_ptr() || self.flags.array_len_writable)
+        && self.index_store_unshadowed(h);
+}
+
 // True when no object on the chain from `proto` (inclusive) could intercept an
 // indexed [[Set]]: no Proxy exotic, and no own array-index property, named
 // (has_indexed_named_prop, sticky) or dense (array_used > 0, since a prototype
