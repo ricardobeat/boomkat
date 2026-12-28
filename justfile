@@ -224,14 +224,15 @@ build-test262-verify:
 test262-verify *ARGS: build-test262-verify
     @bash scripts/test262_verify.sh {{ARGS}}
 
-# Build with NaN-boxing disabled (-D NONANBOX)
-build-nonanbox t="boomkat":
-    c3c -D NONANBOX build "{{t}}"
+# Build with NaN-boxing disabled, as out/boomkat_nonanbox (its own target, so it
+# cannot shadow out/boomkat)
+build-nonanbox:
+    python3 scripts/build.py boomkat_nonanbox
 
 # Build with NaN-boxing disabled and run a JS file
 test-nonanbox file="test/simple.js":
-    c3c -D NONANBOX build boomkat
-    ./out/boomkat {{file}}
+    python3 scripts/build.py boomkat_nonanbox
+    ./out/boomkat_nonanbox {{file}}
 
 # Clean build artifacts
 clean:

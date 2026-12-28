@@ -68,6 +68,15 @@
       ],
       "cflags": "-O2 -ffunction-sections -fdata-sections"
     },
+    "boomkat_nonanbox": {
+      "type": "executable",
+      "sources": [ "src", "cli/boomkat.c3" ],
+      "opt": "O2",
+      "single-module": true,
+      "fp-math": "relaxed",
+      "panic-msg": false,
+      "features": [ "NONANBOX", "THREADED_DISPATCH", "PRINT", "CONSOLE" ]
+    },
     "boomkat_threaded": {
       "type": "executable",
       "sources": [
