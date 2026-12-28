@@ -320,7 +320,7 @@ fn CompiledFunction*? compile_module(Lexer* lex, void* heap, char[] module_name,
     ctx.is_strict = true;
     // Async-capable module bodies can suspend on top-level await. The sync
     // preset rejects await in the parser and uses an ordinary activation.
-    ctx.is_async = features::ASYNC_GENERATORS;
+    ctx.is_async = features::ASYNC;
     ctx.current_module = module_def;
 
     ctx.gen_program(false)!;

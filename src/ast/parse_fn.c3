@@ -97,7 +97,7 @@ fn uint? Parser.method_function(&self, uint start, uint fnf, bool unused) {
 
 // Parameters and body of a function whose `(` is the current token. Returns the function record.
 fn uint? Parser.function_tail(&self, uint start, uint fnf_in, uint body_kind) {
-    if (!features::ASYNC_GENERATORS && (fnf_in & (FNF_ASYNC | FNF_GENERATOR)) != 0) return self.unexpected()~;
+    if (!features::ASYNC && (fnf_in & (FNF_ASYNC | FNF_GENERATOR)) != 0) return self.unexpected()~;
     self.check_stack()!;
     sz ref_mark = self.dv_refs.len;
     defer self.dv_refs_nested(ref_mark);

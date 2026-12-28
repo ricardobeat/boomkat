@@ -261,7 +261,7 @@ fn uint? Parser.unary(&self) {
             return self.node(NodeTag.UPDATE_PRE, pos, operand, 0, op_flag(t));
         case TokenType.AWAIT:
             if (self.await_is_operator()) {
-                if (!features::ASYNC_GENERATORS) { return self.unexpected()~; } else {
+                if (!features::ASYNC) { return self.unexpected()~; } else {
                 if (self.tok.has_escape) return self.fail("keyword must not contain escaped characters")~;
                 self.next()!;
                 uint operand = self.unary()!;
@@ -561,7 +561,7 @@ fn uint? Parser.import_expr(&self) {
             return self.node(NodeTag.IMPORT_META, pos);
         }
     }
-    $if features::ASYNC_GENERATORS:
+    $if features::ASYNC:
     if (self.tok.type != TokenType.LPAREN) return self.unexpected()~;
     self.next()!;
     bool saved = self.no_in;
@@ -807,7 +807,7 @@ fn uint? Parser.arrow_from_list(&self, uint list, bool is_async, uint src_start)
 
 // The `=>` and body of an arrow function whose parameters are done.
 fn uint? Parser.arrow_rest(&self, uint params, bool is_async, uint src_start) {
-    if (!features::ASYNC_GENERATORS && is_async) return self.unexpected()~;
+    if (!features::ASYNC && is_async) return self.unexpected()~;
     if (self.tok.type != TokenType.ARROW || self.tok.nl_before) return self.unexpected()~;
     uint header_end = self.tok.pos;
     self.next()!;

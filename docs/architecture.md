@@ -1401,9 +1401,22 @@ one declaration, so adding a builtin means adding one line.
 `src/features.c3` defines optional core capabilities and checks dependencies.
 The builtin registry selects handler addresses before they enter the enum;
 disabled handlers have null dispatch entries and no registration roots.
-TINY's core catalog also omits Reflect, `localeCompare`, `toLocale*` methods,
-and legacy helpers: escape/unescape, substr, trimLeft/trimRight, Date's
-getYear/setYear/toGMTString, and Object.prototype's legacy accessors. Object
+TINY's core catalog (`CORE_BUILTINS_ONLY`) also omits:
+
+- Array.prototype: `at`, `findLast`, `findLastIndex`, `flat`, `flatMap`,
+  `toReversed`, `toSorted`, `toSpliced`, `with`; and `Array.fromAsync`
+- String.prototype: `at`, `padStart`, `padEnd`, `replaceAll`, `matchAll`,
+  `isWellFormed`, `toWellFormed`
+- Object: `fromEntries`, `groupBy`, `hasOwn`, `getOwnPropertyDescriptors`
+- Promise: `allSettled`, `any`, `try`, `withResolvers`, `allKeyed`,
+  `allSettledKeyed`
+- `Math.sumPrecise`, `Error.isError`, `JSON.rawJSON`, `JSON.isRawJSON`
+- Reflect, DisposableStack and AsyncDisposableStack
+- `localeCompare` and `toLocale*` methods
+- legacy helpers: escape/unescape, substr, trimLeft/trimRight, Date's
+  getYear/setYear/toGMTString, and Object.prototype's legacy accessors
+
+Object
 prototype methods use the ordered installer, so omitted handlers leave no
 properties behind. Ordinary prototype operations, accessors, Unicode case
 conversion, Date/UTC operations and JSON remain available.
@@ -1425,7 +1438,7 @@ results. Parser initialization rejects a request for disabled TypeScript/JSX.
 The ordinary JS grammar retains its type-mode checks. JSX's entry points and
 injected imports use the constant capability, letting its helpers be discarded.
 
-`NO_ASYNC_GENERATORS` omits Promise, generator and async registrations, including
+`NO_ASYNC` omits Promise, generator and async registrations, including
 `Array.fromAsync`, rejects their function syntax, top-level await and Promise-dependent dynamic
 imports, and folds
 compiled-function capability queries to false. Source-running presets keep

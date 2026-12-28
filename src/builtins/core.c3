@@ -4425,13 +4425,13 @@ fn bool register_builtins(EnvRecord* global_env, Heap* heap) {
     if (!register_symbol_constructor(global_env, heap)) return false;
 
     // Register Promise constructor and prototype
-    if (!@optional_registration(features::ASYNC_GENERATORS, register_promise_constructor(global_env, heap))) return false;
+    if (!@optional_registration(features::ASYNC, register_promise_constructor(global_env, heap))) return false;
 
     // Register Generator constructor and prototype.  This also creates
     // the GeneratorFunction constructor as a full HObject, wires
     // GeneratorFunction.prototype → Generator.prototype, and registers
     // GeneratorFunction as a global constructor (ES2026 §27.3.1).
-    if (!@optional_registration(features::ASYNC_GENERATORS, register_generator_constructor(global_env, heap))) return false;
+    if (!@optional_registration(features::ASYNC, register_generator_constructor(global_env, heap))) return false;
 
     // Register %IteratorPrototype% (ES2026 §27.1.3.3), shared prototype for all
     // built-in iterators, providing [Symbol.iterator]() that returns `this`.
@@ -4450,12 +4450,12 @@ fn bool register_builtins(EnvRecord* global_env, Heap* heap) {
 
     // Register %AsyncFromSyncIteratorPrototype% (ES2026 §27.1.5.2), wraps a
     // sync iterator so `for await` can drive it.
-    if (!@optional_registration(features::ASYNC_GENERATORS, register_async_from_sync_iterator_prototype(heap))) return false;
+    if (!@optional_registration(features::ASYNC, register_async_from_sync_iterator_prototype(heap))) return false;
 
     // Register the async-generator prototype chain (ES2026 §27.4, §27.6):
     // %AsyncIteratorPrototype%, %AsyncGeneratorPrototype%, %AsyncGenerator%,
     // %AsyncGeneratorFunction%.
-    if (!@optional_registration(features::ASYNC_GENERATORS, register_async_generator(global_env, heap))) return false;
+    if (!@optional_registration(features::ASYNC, register_async_generator(global_env, heap))) return false;
 
     // Register TypedArray constructors (Int8Array, Uint8Array, etc.)
     if (!@optional_registration(features::BUFFERS, register_typed_array_constructors(global_env, heap))) return false;
