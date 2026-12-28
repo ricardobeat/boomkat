@@ -1461,16 +1461,12 @@ fn Instruction* th_add_numeric(Instruction* pc, HandlerTable* handlers,
     return th_next(pc + 1, handlers, regs, cold);
 }
 
-// EQ, NEQ, SEQ and SNEQ agree on the operands decided here, so one handler
-// serves all four: two fastints compare by value, any other pair of equal
-// non-number bit patterns is the same value, and two distinct interned strings
-// differ. Everything else, including numbers (NaN) and the coercing cases of
-// the loose forms, goes to the switch.
 // Strict equality where it needs no string or BigInt contents: ORDER_EQ,
 // ORDER_UN for unequal, or TH_EQ_UNKNOWN. Numbers compare by value; any other
 // pair of values of different types, or of the same identity-compared type
 // (object, symbol, boolean, null, undefined), compares by bits. Distinct
-// interned strings differ.
+// interned strings differ. Other string pairs need their contents compared,
+// which the handlers leave to th_eq_contents and th_jmp_eq_contents.
 const uint TH_EQ_UNKNOWN = 4;
 
 fn uint th_strict_order(TVal* b, TVal* c) @private {
@@ -1512,6 +1508,9 @@ fn uint th_loose_order(TVal* b, TVal* c, heap::Heap* heap) @private {
     return th_strict_order(b, c);
 }
 
+// EQ, NEQ, SEQ and SNEQ agree on the operands decided here, so one handler
+// serves all four. Coercing cases of the loose forms and BigInt pairs go to the
+// switch.
 fn Instruction* th_eq(Instruction* pc, HandlerTable* handlers, TVal* regs, ColdCtx* cold) {
     Instruction insn = *pc;
     TVal* rb = regs + insn.b;
@@ -1519,10 +1518,37 @@ fn Instruction* th_eq(Instruction* pc, HandlerTable* handlers, TVal* regs, ColdC
     TVal* ra = regs + insn.a;
     bool strict = insn.op == Opcode.SEQ || insn.op == Opcode.SNEQ;
     uint order = strict ? th_strict_order(rb, rc) : th_loose_order(rb, rc, cold.heap);
-    if (order == TH_EQ_UNKNOWN || !th_can_release(ra)) return pc;
+    if (order == TH_EQ_UNKNOWN) return th_eq_contents(pc, handlers, regs, cold);
+    if (!th_can_release(ra)) return pc;
     th_do_release(ra);
     ra.set_boolean((order == ORDER_EQ) != (insn.op == Opcode.NEQ || insn.op == Opcode.SNEQ));
     return th_next(pc + 1, handlers, regs, cold);
+}
+
+// Two strings are equal by content under strict and loose equality alike, and
+// comparing them neither allocates nor throws. The content compare sits out of
+// line so the handlers above keep their frameless fast paths. No length cap:
+// the switch would run the same compare.
+fn Instruction* th_eq_contents(Instruction* pc, HandlerTable* handlers, TVal* regs, ColdCtx* cold) @private @noinline {
+    Instruction insn = *pc;
+    TVal* rb = regs + insn.b;
+    TVal* rc = regs + insn.c;
+    TVal* ra = regs + insn.a;
+    if (!rb.is_string() || !rc.is_string() || !th_can_release(ra)) return pc;
+    bool equal = ((HString*)rb.get_heapptr()).equals_hstring((HString*)rc.get_heapptr());
+    th_do_release(ra);
+    ra.set_boolean(equal != (insn.op == Opcode.NEQ || insn.op == Opcode.SNEQ));
+    return th_next(pc + 1, handlers, regs, cold);
+}
+
+// th_eq_contents for the fused JMP_EQ, JMP_NEQ, JMP_SEQ and JMP_SNEQ.
+fn Instruction* th_jmp_eq_contents(Instruction* pc, HandlerTable* handlers, TVal* regs, ColdCtx* cold) @private @noinline {
+    TVal* rb = regs + pc.b;
+    TVal* rc = regs + pc.c;
+    if (!rb.is_string() || !rc.is_string()) return pc;
+    bool equal = ((HString*)rb.get_heapptr()).equals_hstring((HString*)rc.get_heapptr());
+    bool negated = pc.op == Opcode.JMP_NEQ || pc.op == Opcode.JMP_SNEQ;
+    return th_branch_if(equal != negated, pc, handlers, regs, cold);
 }
 
 // LT, LE, GT and GE on two numbers. Anything else may coerce through user
@@ -2067,7 +2093,7 @@ macro Instruction* th_cmp_branch_impl($imm, Instruction* pc, HandlerTable* handl
             // Strict equality has no order, so unequal values report
             // unordered, which only JMP_SNEQ branches on.
             order = th_strict_order(rb, rc);
-            if (order == TH_EQ_UNKNOWN) return pc;
+            if (order == TH_EQ_UNKNOWN) return th_jmp_eq_contents(pc, handlers, regs, cold);
         }
         uint first = Opcode.JMP_NLT.ordinal;
     $endif
@@ -2160,7 +2186,7 @@ fn Instruction* th_jmp_ngei(Instruction* pc, HandlerTable* handlers, TVal* regs,
 // leave the coercing ones to the switch.
 fn Instruction* th_jmp_eq(Instruction* pc, HandlerTable* handlers, TVal* regs, ColdCtx* cold) {
     uint order = th_loose_order(regs + pc.b, regs + pc.c, cold.heap);
-    if (order == TH_EQ_UNKNOWN) return pc;
+    if (order == TH_EQ_UNKNOWN) return th_jmp_eq_contents(pc, handlers, regs, cold);
     return th_branch_if((order == ORDER_EQ) == (pc.op == Opcode.JMP_EQ), pc, handlers, regs, cold);
 }
 
