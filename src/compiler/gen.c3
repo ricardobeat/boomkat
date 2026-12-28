@@ -235,7 +235,7 @@ fn void? CompilerContext.gen_block(&self, uint n, bool is_body) {
         self.emit_simple(Opcode.PUSH_LEX);
         self.cur_lex_depth++;
     }
-    if (has_lex && !(is_body && self.is_arrow)) self.gen_tdz(stmts, saved_depth);
+    if (has_lex && !(is_body && self.is_arrow)) self.gen_tdz(stmts);
     if (is_body) {
         self.gen_line_main(n);
         uint count = tree.list_len(stmts);
@@ -244,7 +244,7 @@ fn void? CompilerContext.gen_block(&self, uint n, bool is_body) {
             self.gen_line_end(tree.list_item(stmts, i++));
         }
         self.emit_hoisted_fn_decls();
-        if (has_lex && self.is_arrow) self.gen_tdz(stmts, saved_depth);
+        if (has_lex && self.is_arrow) self.gen_tdz(stmts);
     }
     if (!is_body && self.cur_with_depth == 0) self.gen_block_functions(stmts, saved_depth)!;
     // A block with `using` declarations owns the resources they collect, and
@@ -272,13 +272,14 @@ fn void? CompilerContext.gen_block(&self, uint n, bool is_body) {
     self.free_regs_to(saved_reg);
 }
 
-fn void CompilerContext.gen_tdz(&self, uint stmts, uint outer_depth) {
+fn void CompilerContext.gen_tdz(&self, uint stmts) {
     ast::Ast* tree = &ast::index_state.tree;
     for (uint i = 0; i < tree.list_len(stmts); i++) {
         uint stmt = tree.list_item(stmts, i);
         if (tree.tags.data[stmt] == NodeTag.EXPORT_DEFAULT) {
             uint value = tree.lhs.data[stmt];
             if ((tree.flags.data[stmt] & ast::EXPORT_DEFAULT_EXPR) != 0 || (tree.tags.data[value] == NodeTag.CLASS_DECL && tree.lhs.data[value] == 0)) {
+                if (tree.tags.data[value] == NodeTag.CLASS_DECL) self.declare_ast_lexical("*default*", LET, value);
                 self.emit_a_bc(Opcode.INITTZ, 0, self.add_string_constant("*default*"));
                 continue;
             }
@@ -287,15 +288,16 @@ fn void CompilerContext.gen_tdz(&self, uint stmts, uint outer_depth) {
             stmt = tree.lhs.data[stmt];
         }
         if (tree.tags.data[stmt] == NodeTag.CLASS_DECL) {
-            self.gen_tdz_pattern(tree.lhs.data[stmt], outer_depth);
+            self.gen_tdz_pattern(tree.lhs.data[stmt], LET);
             continue;
         }
         if (tree.tags.data[stmt] != NodeTag.VAR_DECL
             || (tree.flags.data[stmt] & ast::VAR_KIND_MASK) == ast::VAR_KIND_VAR) continue;
+        ScopeKind kind = (tree.flags.data[stmt] & ast::VAR_KIND_MASK) == ast::VAR_KIND_LET ? LET : CONST;
         uint decls = tree.lhs.data[stmt];
         for (uint j = 0; j < tree.list_len(decls); j++) {
             uint id = tree.lhs.data[tree.list_item(decls, j)];
-            self.gen_tdz_pattern(id, outer_depth);
+            self.gen_tdz_pattern(id, kind);
         }
     }
 }
@@ -439,7 +441,7 @@ fn void? CompilerContext.gen_var_decl(&self, uint n) {
             reg = reg_existing;
             already_declared = true;
         } else {
-            reg = self.declare_var(name, kind);
+            reg = lexical ? self.declare_ast_lexical(name, kind, pattern) : self.declare_var(name, kind);
         }
         ushort with_base = REG_NONE;
         uint name_idx = self.add_string_constant(name);
@@ -520,7 +522,7 @@ fn void? CompilerContext.gen_switch(&self, uint n) {
     if (has_lex) {
         self.emit_simple(Opcode.PUSH_LEX);
         self.cur_lex_depth++;
-        for (uint i = 0; i < count; i++) self.gen_tdz(tree.field(tree.rhs.data[tree.list_item(cases, i)], 0), saved_depth);
+        for (uint i = 0; i < count; i++) self.gen_tdz(tree.field(tree.rhs.data[tree.list_item(cases, i)], 0));
     }
     if (self.cur_with_depth == 0) {
         for (uint i = 0; i < count; i++) self.gen_block_functions(tree.field(tree.rhs.data[tree.list_item(cases, i)], 0), saved_depth)!;
@@ -605,7 +607,7 @@ fn void? CompilerContext.gen_try(&self, uint n) {
             DestructBinds binds = {};
             defer free_destruct_binds(&binds);
             self.gen_collect_pattern(param, &binds)!;
-            self.gen_tdz_pattern(param, saved_depth);
+            self.gen_tdz_pattern(param, LET, true);
             self.gen_declare_pattern(binds.array_view(), LET, true);
             self.gen_line(tree.field(rec, 3));
             self.emit_destructure(binds.array_view(), tree.tags.data[param] == NodeTag.OBJECT_PAT,
@@ -826,7 +828,7 @@ fn void? CompilerContext.gen_for(&self, uint n) {
             self.cur_lex_depth++;
             uint decls = tree.lhs.data[init];
             for (uint i = 0; i < tree.list_len(decls); i++) {
-                self.gen_tdz_pattern(tree.lhs.data[tree.list_item(decls, i)], saved_scope);
+                self.gen_tdz_pattern(tree.lhs.data[tree.list_item(decls, i)], constant ? CONST : LET);
             }
         }
         self.gen_var_decl(init)!;
@@ -857,15 +859,15 @@ fn void? CompilerContext.gen_for(&self, uint n) {
                     self.cur_lex_depth++;
                     for (uint j = 0; j < tree.list_len(decls); j++) {
                         uint id = tree.lhs.data[tree.list_item(decls, j)];
-                        char[] head_name = self.gen_name(tree.lhs.data[id]);
-                        self.emit_a_bc(Opcode.INITTZ, 0, self.add_string_constant(head_name));
+                        self.gen_tdz_pattern(id, constant ? CONST : LET);
                     }
                 }
                 if (try existing = (lexical ? SCOPE_ERROR~ : self.find_local_reg(name))) {
                     reg = existing;
                     env_resident = self.is_existing_local_env_resident(name);
                 } else {
-                    reg = self.declare_var(name, constant ? CONST : lexical ? LET : VAR);
+                    reg = lexical ? self.declare_ast_lexical(name, constant ? CONST : LET, tree.lhs.data[d])
+                        : self.declare_var(name, VAR);
                 }
                 has_for_var = !lexical && !self.is_global && !self.is_captured_name(name);
                 if (has_for_var) {
@@ -876,7 +878,8 @@ fn void? CompilerContext.gen_for(&self, uint n) {
             } else if (try existing = (lexical ? SCOPE_ERROR~ : self.resolve_var(name))) {
                 reg = existing;
             } else {
-                reg = self.declare_var(name, constant ? CONST : lexical ? LET : VAR);
+                reg = lexical ? self.declare_ast_lexical(name, constant ? CONST : LET, tree.lhs.data[d])
+                    : self.declare_var(name, VAR);
             }
             uint name_idx = i == 0 ? for_var_name_idx : self.add_string_constant(name);
             if (lexical) {
@@ -1026,16 +1029,13 @@ fn void? CompilerContext.gen_for_each(&self, uint n) {
     }
     bool member = tree.tags.data[lhs] != NodeTag.IDENT;
     char[] name = member ? "" : self.gen_name(tree.lhs.data[lhs]);
-    // A using head binds a resource, so the fused loop, which has no
-    // disposal step, does not apply.
-    if (of && !is_await && lexical && !member && init == 0 && !is_using
-        && self.gen_fused_generator(n, name, constant, rhs, body, saved_scope, saved_reg)!) return;
     ushort binding = REG_NONE;
     bool walk_chain = false;
     uint name_idx = uint::max;
     if (declared && !of) {
         if (!lexical) walk_chain = self.is_existing_local_env_resident(name);
-        binding = self.declare_binding_var(name, constant ? CONST : lexical ? LET : VAR);
+        binding = lexical ? self.declare_ast_lexical(name, constant ? CONST : LET, lhs)
+            : self.declare_binding_var(name, VAR);
     }
     if (lexical) {
         // RHS closures retain the head's uninitialised environment, separately from iterations.
@@ -1043,8 +1043,13 @@ fn void? CompilerContext.gen_for_each(&self, uint n) {
         self.emit_simple(Opcode.PUSH_LEX);
         self.cur_lex_depth++;
         name_idx = self.add_string_constant(name);
-        self.emit_a_bc(Opcode.INITTZ, 0, name_idx);
+        self.gen_tdz_pattern(lhs, constant ? CONST : LET);
     }
+    // The head is already in its TDZ when a fused generator's arguments run,
+    // just as when the ordinary iterator source is evaluated.
+    // A using head needs disposal, which the fused loop does not provide.
+    if (of && !is_await && lexical && !member && init == 0 && !is_using
+        && self.gen_fused_generator(n, name, constant, rhs, body, saved_scope, saved_reg)!) return;
     if (init != 0) {
         NameEvalFrame names = self.save_name_eval();
         defer self.restore_name_eval(names);
@@ -1070,7 +1075,7 @@ fn void? CompilerContext.gen_for_each(&self, uint n) {
         } else {
             self.emit_forof_loop(name, source.reg, saved_scope, saved_reg, lexical, constant,
                 !declared, is_await, ast_body: body, is_using: is_using,
-                is_await_using: head_kind == ast::VAR_KIND_AWAIT_USING)!;
+                is_await_using: head_kind == ast::VAR_KIND_AWAIT_USING, ast_binding: lhs)!;
         }
         return;
     }
@@ -3187,6 +3192,7 @@ fn void? CompilerContext.gen_collect_pattern(&self, uint n, DestructBinds* binds
                 if (b.is_member_target) {
                     b.ast_target = target;
                 } else {
+                    b.ast_binding = target;
                     b.name_idx = self.add_string_constant(self.gen_name(tree.lhs.data[target]));
                 }
             }
@@ -3215,23 +3221,24 @@ fn uint? CompilerContext.gen_pattern_key(&self, uint n) {
     return self.add_string_constant(self.inferred_name);
 }
 
-fn void CompilerContext.gen_tdz_pattern(&self, uint n, uint outer_depth) {
+fn void CompilerContext.gen_tdz_pattern(&self, uint n, ScopeKind kind, bool parameter = false) {
     if (n == 0) return;
     ast::Ast* tree = &ast::index_state.tree;
     switch (tree.tags.data[n]) {
         case IDENT:
             char[] name = self.gen_name(tree.lhs.data[n]);
+            self.declare_ast_lexical(name, kind, n, parameter);
             self.emit_a_bc(Opcode.INITTZ, 0, self.add_string_constant(name));
         case ARRAY_PAT:
         case OBJECT_PAT:
             uint items = tree.lhs.data[n];
-            for (uint i = 0; i < tree.list_len(items); i++) self.gen_tdz_pattern(tree.list_item(items, i), outer_depth);
+            for (uint i = 0; i < tree.list_len(items); i++) self.gen_tdz_pattern(tree.list_item(items, i), kind, parameter);
         case PAT_PROP:
             self.gen_tdz_pattern((tree.flags.data[n] & ast::PROP_SHORTHAND_PAT) != 0
-                ? tree.lhs.data[n] : tree.rhs.data[n], outer_depth);
+                ? tree.lhs.data[n] : tree.rhs.data[n], kind, parameter);
         case ASSIGN_PAT:
         case REST:
-            self.gen_tdz_pattern(tree.lhs.data[n], outer_depth);
+            self.gen_tdz_pattern(tree.lhs.data[n], kind, parameter);
         default:
             break;
     }
@@ -3239,8 +3246,9 @@ fn void CompilerContext.gen_tdz_pattern(&self, uint n, uint outer_depth) {
 
 fn void CompilerContext.gen_declare_pattern(&self, DestructBind[] binds, ScopeKind kind, bool parameter = false) {
     foreach (&b : binds) {
-        if (!b.is_synthetic) b.binding_reg = parameter
-            ? self.declare_var(self.bind_name(b), kind, true) : self.declare_binding_var(self.bind_name(b), kind);
+        if (!b.is_synthetic) b.binding_reg = kind == LET || kind == CONST
+            ? self.declare_ast_lexical(self.bind_name(b), kind, b.ast_binding, parameter)
+            : parameter ? self.declare_var(self.bind_name(b), kind, true) : self.declare_binding_var(self.bind_name(b), kind);
     }
 }
 
@@ -3401,7 +3409,7 @@ fn void? CompilerContext.gen_for_pattern(&self, uint n, uint pattern, bool decla
     if (lexical) {
         self.emit_simple(Opcode.PUSH_LEX);
         self.cur_lex_depth++;
-        self.gen_tdz_pattern(pattern, saved_scope);
+        self.gen_tdz_pattern(pattern, constant ? CONST : LET);
     }
     Val source = self.gen_expr(tree.field(rec, 0), 0)!;
     self.gen_line_end(tree.field(rec, 0));
@@ -3647,7 +3655,7 @@ fn Val? CompilerContext.gen_class(&self, uint n) {
     uint name_idx = 0;
     if (decl) {
         self.check_lexical_redeclares_param(name)!;
-        name_reg = self.declare_var(name, LET);
+        name_reg = self.declare_ast_lexical(name, LET, id != 0 ? id : n);
         name_idx = self.add_string_constant(name);
         saved_scope = self.scope_depth;
     } else if (id != 0) {
@@ -3663,14 +3671,14 @@ fn Val? CompilerContext.gen_class(&self, uint n) {
     }
     if (name_reg != REG_NONE) {
         // Heritage runs with the inner class name still uninitialized.
-        self.scope_stack[self.scope_depth - 1].is_tdz = true;
+        self.scope_entry(name).is_tdz = true;
     }
     self.gen_line(id != 0 ? tree.end_tok.data[id] : tree.main_tok.data[n]);
     self.emit_simple(Opcode.PUSH_LEX);
     if (name_reg != REG_NONE) self.emit_a_bc(Opcode.INITTZ, 0, name_idx);
     ushort result = self.gen_class_body(name, tree.main_tok.data[n], !decl,
         name_reg, name_idx, is_default_export: decl && id == 0, ast_node: n)!;
-    if (name_reg != REG_NONE) self.scope_stack[self.scope_depth - 1].is_tdz = false;
+    if (name_reg != REG_NONE) self.scope_entry(name).is_tdz = false;
     if (decl) self.emit_a_bc(Opcode.PUTLEX, (uint)name_reg, name_idx);
     self.pop_scope_to(saved_scope);
     self.call_prop_obj_reg = REG_NONE;
@@ -3915,7 +3923,7 @@ fn void? CompilerContext.gen_program(&self, bool global_checks = true) {
     // An `await using` at the top level of a module awaits, so the module
     // evaluates asynchronously.
     if (has_await_using && self.is_module) self.saw_top_level_await = true;
-    self.gen_tdz(stmts, 0);
+    self.gen_tdz(stmts);
     self.reserved_regs = self.next_reg;
     for (uint i = 0; i < tree.list_len(stmts); i++) self.gen_stmt(tree.list_item(stmts, i))!;
     if (has_using) {

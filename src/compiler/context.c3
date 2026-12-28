@@ -158,6 +158,9 @@ struct ScopeEntry {
     // One-based index into CompilerContext.bindings. Zero belongs to markers
     // and safely represents an entry without ledger metadata.
     uint binding_id;
+    // Declaration node for a lexical binding installed at scope entry. Its
+    // initializer reuses this entry even when other declarations came first.
+    uint ast_binding;
     bool is_captured;
     // One plus the index of the next entry down with this name, or for a
     // marker of the next marker down. Zero when there is none.

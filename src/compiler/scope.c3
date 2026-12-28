@@ -84,6 +84,7 @@ fn void CompilerContext.push_scope_marker(&self, bool is_body = false) {
         self.scope_stack[self.scope_depth].reg = 0;
         self.scope_stack[self.scope_depth].kind = SCOPEMARK;
         self.scope_stack[self.scope_depth].binding_id = 0;
+        self.scope_stack[self.scope_depth].ast_binding = 0;
         self.scope_stack[self.scope_depth].is_captured = false;
         self.scope_stack[self.scope_depth].is_param = false;
         self.scope_stack[self.scope_depth].is_body_mark = is_body;
@@ -203,6 +204,7 @@ fn ushort CompilerContext.declare_var(&self, char[] name, ScopeKind kind, bool i
         self.scope_stack[self.scope_depth].reg = reg;
         self.scope_stack[self.scope_depth].kind = kind;
         self.scope_stack[self.scope_depth].binding_id = binding_id;
+        self.scope_stack[self.scope_depth].ast_binding = 0;
         self.scope_stack[self.scope_depth].is_captured = captured;
         self.scope_stack[self.scope_depth].is_tdz = is_tdz;
         self.scope_stack[self.scope_depth].is_param = is_param;
@@ -216,6 +218,20 @@ fn ushort CompilerContext.declare_var(&self, char[] name, ScopeKind kind, bool i
         self.scope_stack[self.scope_depth].shadowed = self.name_top[name_idx];
         self.scope_depth++;
         self.name_top[name_idx] = self.scope_depth;
+    }
+    return reg;
+}
+
+// Lexical bindings enter the compiler's scope with their runtime INITTZ,
+// before any statement or initializer can refer to them. Match the declaration
+// node when it is reached, rather than a same-spelled binding in an outer scope.
+fn ushort CompilerContext.declare_ast_lexical(&self, char[] name, ScopeKind kind, uint node, bool is_param = false) {
+    ScopeEntry* e = self.scope_entry(name);
+    if (node != 0 && e != null && e.ast_binding == node && e.kind == kind) return e.reg;
+    ushort reg = self.declare_var(name, kind, is_param);
+    if (self.scope_depth > 0) {
+        e = &self.scope_stack[self.scope_depth - 1];
+        if (e.reg == reg && e.kind == kind) e.ast_binding = node;
     }
     return reg;
 }

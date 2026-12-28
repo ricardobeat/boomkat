@@ -180,16 +180,12 @@ fn bool? CompilerContext.gen_fused_generator(&self, uint n, char[] name, bool co
     uint rec = tree.rhs.data[decl];
     uint params = tree.field(rec, ast::FN_PARAMS);
     uint nparams = tree.list_len(params);
+    if (nparams > FUSE_MAX_PARAMS) return false;
     FuseState* outer = self.fuse;
     self.push_scope_marker();
     // Parameters bind in the call's frame, after their arguments run in the caller's scope.
     self.fuse = &st;
     ushort[FUSE_MAX_PARAMS] param_regs;
-    if (nparams > FUSE_MAX_PARAMS) {
-        self.fuse = outer;
-        self.pop_scope_to(saved_scope);
-        return false;
-    }
     for (uint i = 0; i < nparams; i++) {
         param_regs[i] = self.declare_var(self.fuse_name(tree.atoms.get(tree.lhs.data[tree.list_item(params, i)])), LET);
     }
@@ -199,6 +195,11 @@ fn bool? CompilerContext.gen_fused_generator(&self, uint n, char[] name, bool co
         if (i < nparams) self.emit_abc(Opcode.LDREG, (uint)param_regs[i], (uint)v.reg, 0);
         self.free_val(v);
     }
+    // gen_for_each opened the head's uninitialized scope for the source.
+    // Iteration bindings belong to a separate scope, so a closure created by
+    // an argument keeps seeing the uninitialized head after the loop starts.
+    self.emit_simple(Opcode.POP_LEX);
+    self.cur_lex_depth--;
     self.fuse = &st;
     for (uint i = 0; i < nparams; i++) {
         if (i >= tree.list_len(args)) self.emit_abc(Opcode.LDUNDEF, (uint)param_regs[i], 0, 0);

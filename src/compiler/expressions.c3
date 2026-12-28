@@ -450,7 +450,7 @@ fn String regexp_literal_error(char[] raw) {
 // Emit bytecode for a for-of loop.  The iterable expression has already been
 // evaluated into `iter_reg` and the RParen was consumed.
 // Uses the iterator protocol: Symbol.iterator → .next() → {value, done}.
-fn void? CompilerContext.emit_forof_loop(&self, char[] var_name, ushort iter_reg, uint saved_scope, ushort saved_reg, bool is_lexical, bool is_const, bool is_bare, bool is_await = false, uint ast_body = 0, bool is_using = false, bool is_await_using = false) {
+fn void? CompilerContext.emit_forof_loop(&self, char[] var_name, ushort iter_reg, uint saved_scope, ushort saved_reg, bool is_lexical, bool is_const, bool is_bare, bool is_await = false, uint ast_body = 0, bool is_using = false, bool is_await_using = false, uint ast_binding = 0) {
     // Declare loop variable register. (The per-iteration lexical env is
     // handled uniformly inside emit_forof.)
     ushort loop_var;
@@ -474,7 +474,8 @@ fn void? CompilerContext.emit_forof_loop(&self, char[] var_name, ushort iter_reg
     } else {
         ScopeKind kind = is_const ? CONST : (is_lexical ? LET : VAR);
         self.check_var_lex_conflict(var_name, kind)!;
-        loop_var = self.declare_binding_var(var_name, kind);
+        loop_var = is_lexical ? self.declare_ast_lexical(var_name, kind, ast_binding)
+            : self.declare_binding_var(var_name, kind);
     }
 
     uint name_idx = self.add_string_constant(var_name);

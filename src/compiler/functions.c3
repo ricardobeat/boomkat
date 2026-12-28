@@ -61,6 +61,7 @@ enum DestructStoreMode {
 // extraction point of a nested pattern, or an elision hole.
 struct DestructBind {
     bool ast_parameter_tdz;
+    uint ast_binding;   // identifier declaration node, reused after lexical predeclaration
     uint ast_target;    // deferred assignment target, evaluated at extraction time
     uint ast_default;   // default expression emitted in the enclosing activation
     uint ast_key;       // deferred computed property key
