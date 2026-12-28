@@ -1601,7 +1601,7 @@ fn Instruction* th_declvar(Instruction* pc, HandlerTable* handlers, TVal* regs, 
     void* key = f.constants[bc].get_heapptr();
     HObject* b = env.bindings;
     hobject::ICEntry* ic = th_ic_at(cold, pc);
-    if (ic.prop_idx != hobject::IC_PROP_ABSENT || ic.prop_flags != hobject::PROP_FLAGS_WE
+    if (!ic.is_absent_put() || ic.prop_flags != hobject::PROP_FLAGS_WE
         || ic.key.borrow() != key || ic.shape_id != b.shape_id
         || ic.shape_gen != cold.heap.shape_recycle_epoch || b.prop_hash != null) return pc;
     TVal* value = regs + pc.a;
@@ -1618,7 +1618,7 @@ fn Instruction* th_declvar(Instruction* pc, HandlerTable* handlers, TVal* regs, 
     hobject::PropValue* slot = &b.prop_values()[b.prop_count];
     *slot = (hobject::PropValue)*value;
     b.prop_count++;
-    b.shape_id = ic.absent_next_shape;
+    b.shape_id = ic.next_shape();
     return th_next(pc + 1, handlers, regs, cold);
 }
 
@@ -3023,7 +3023,7 @@ fn Instruction* th_put_absent(Instruction* pc, HandlerTable* handlers, TVal* reg
     hobject::PropValue* slot = &hobj.prop_values()[hobj.prop_count];
     *slot = (hobject::PropValue)*value;
     hobj.prop_count++;
-    hobj.shape_id = ic.absent_next_shape;
+    hobj.shape_id = ic.next_shape();
     return th_next(pc + 1, handlers, regs, cold);
 }
 
@@ -3037,7 +3037,7 @@ fn Instruction* th_put_cached(Instruction* pc, HandlerTable* handlers, TVal* reg
     if (hobj.get_class() != hobject::ObjClass.OBJECT
         || hobj.is_proxy() || hobj.flags.exotic_module_ns) return pc;
     hobject::ICEntry* ic = th_ic_at(cold, pc);
-    if (ic.prop_idx == hobject::IC_PROP_ABSENT) {
+    if (ic.is_absent_put()) {
         if (!hobject::ic_matches_absent_put(ic, hobj, key, cold.heap)) {
             return th_put_lookup(pc, handlers, regs, cold, hobj, (HString*)key, value, computed ? null : ic);
         }

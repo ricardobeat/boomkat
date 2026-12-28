@@ -682,11 +682,11 @@ fn bool init_simple_constructor(Vm* vm, CompiledFunction* target, HObject* obj,
     uint shape = obj.shape_id;
     for (uint i = 0; i < count; i++) {
         hobject::ICEntry* ic = entries + i;
-        if (ic.prop_idx != hobject::IC_PROP_ABSENT || ic.shape_id != shape
+        if (!ic.is_absent_put() || ic.shape_id != shape
             || ic.shape_gen != vm.heap.shape_recycle_epoch
             || ic.key.borrow() != target.constants[target.code[i].c].get_heapptr()
             || !hobject::ic_matches_absent_chain(ic, obj.prototype)) return false;
-        shape = ic.absent_next_shape;
+        shape = ic.next_shape();
     }
     // Reserve storage only after every cached store has been validated. This
     // changes no property visibility or insertion order.
@@ -758,11 +758,11 @@ fn bool scalar_class_matches(Vm* vm, TVal* callee, uint nargs, uint descriptor, 
         uint arg = ctor.code[i].a;
         hobject::ICEntry* ic = entries + i;
         if (arg >= nargs || !callee[2 + arg].is_numeric()
-            || ic.prop_idx != hobject::IC_PROP_ABSENT || ic.shape_id != shape
+            || !ic.is_absent_put() || ic.shape_id != shape
             || ic.shape_gen != vm.heap.shape_recycle_epoch
             || ic.key.borrow() != ctor.constants[ctor.code[i].c].get_heapptr()
             || !hobject::ic_matches_absent_chain(ic, prototype)) return false;
-        shape = ic.absent_next_shape;
+        shape = ic.next_shape();
     }
     if (guard.ic_entries == null) guard.alloc_caches(vm.heap);
     if (guard.ic_entries == null) return false;

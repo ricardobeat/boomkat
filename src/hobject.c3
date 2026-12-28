@@ -3645,12 +3645,14 @@ struct ICEntry {
     // Receiver shape ID when this entry was populated.
     uint   shape_id;
     // Receiver shape generation for store and constructor caches, or the
-    // heap-wide shape-recycle epoch for absent-property PUTPROP entries. Reads
+    // heap-wide shape-recycle epoch for absent-property PUTPROP entries and
+    // negative reads. Positive reads
     // match on shape_id alone: Heap.purge_retired_shapes clears every entry
     // naming a released id before the id is reused.
     uint   shape_gen;
-    // Property index within the owner's prop_values[], or IC_PROP_ABSENT for a
-    // PUTPROP entry proving that a store adds the key: absent from the
+    // Property index within the owner's prop_values[], IC_PROP_MISSING for a
+    // negative read, or IC_PROP_ABSENT_BIT over the shape after appending the
+    // key, for a PUTPROP entry proving that a store adds it: absent from the
     // receiver, and on its chain absent or a writable data property.
     uint   prop_idx;
     // The property's flags, so a cache hit needs no shape walk.
@@ -3666,13 +3668,26 @@ struct ICEntry {
     ICChain* chain;
     // The interned key this entry was filled for, compared by pointer.
     hstring::StringRef key;
-    // Absent-property PUTPROP entries: the shape after appending the key.
-    uint absent_next_shape;
 }
 
-// An absent-property PUTPROP cache reuses the normal property-index field for
-// its marker. No real property index can reach this value.
-const uint IC_PROP_ABSENT = 0xFFFFFFFFu;
+// The handlers index the entries by instruction address, so the size is kept a
+// power of two, which folds the scaling into the load's address.
+$assert void*::size != 8 || ICEntry::size == 32 : "ICEntry outgrew its scale";
+
+// Marks an absent-property PUTPROP entry's prop_idx. No real property index
+// or shape id reaches this bit, so such an entry also fails every
+// `prop_idx < prop_count` test.
+const uint IC_PROP_ABSENT_BIT = 0x80000000u;
+
+fn bool ICEntry.is_absent_put(&self) @inline {
+    return (self.prop_idx & IC_PROP_ABSENT_BIT) != 0;
+}
+
+// The shape an absent-property entry's store moves the receiver to.
+fn uint ICEntry.next_shape(&self) @inline {
+    return self.prop_idx & ~IC_PROP_ABSENT_BIT;
+}
+
 // An inherited ordinary read guarded by its first link and the mutation epoch.
 const char IC_CHAIN_EPOCH = 0xFF;
 // An own data read whose chain block holds an ICPolySet.
@@ -3695,7 +3710,7 @@ fn PropValue* ic_poly_slot(ICEntry* ic, HObject* hobj) @inline {
 // false, changing nothing, when the entry caches anything else, the set is
 // full, or its block cannot be allocated.
 fn bool ic_poly_add(ICEntry* ic, uint shape_id, uint prop_idx, heap::Heap* h) {
-    bool own_data = !ic.has_proto && !ic.prop_flags.is_accessor && ic.prop_idx != IC_PROP_ABSENT
+    bool own_data = !ic.has_proto && !ic.prop_flags.is_accessor && !ic.is_absent_put()
         && ic.prop_idx != IC_PROP_MISSING && ic.shape_id != heap::SHAPE_NONE;
     if (!own_data || (ic.chain_len != 0 && ic.chain_len != IC_CHAIN_POLY)) return false;
     if (ic.chain_len == 0) {
@@ -3725,7 +3740,7 @@ fn HObject* ic_cached_proto(ICEntry* ic) {
 }
 // A read that proved absence through the complete chain, distinct from stores
 // that can also accept an inherited writable data property.
-const uint IC_PROP_MISSING = 0xFFFFFFFEu;
+const uint IC_PROP_MISSING = 0x7FFFFFFFu;
 
 fn bool plain_property_object(HObject* obj) @inline {
     return obj != null
@@ -3743,7 +3758,7 @@ fn bool plain_property_object(HObject* obj) @inline {
 // storage reallocation does not invalidate it, while a reused shape ID does.
 fn bool ic_matches_absent_put(ICEntry* ic, HObject* receiver, void* key,
                               heap::Heap* h) @inline {
-    if (ic.prop_idx != IC_PROP_ABSENT || ic.has_proto
+    if (!ic.is_absent_put() || ic.has_proto
         || ic.key.borrow() != key
         || ic.shape_id != receiver.shape_id
         || ic.shape_gen != h.shape_recycle_epoch
@@ -3779,7 +3794,7 @@ fn bool ic_matches_missing_read(ICEntry* ic, HObject* receiver, void* key,
                                  heap::Heap* h) @inline {
     return ic.prop_idx == IC_PROP_MISSING && ic.key.borrow() == key
         && ic.shape_id == receiver.shape_id
-        && ic.absent_next_shape == h.shape_recycle_epoch
+        && ic.shape_gen == h.shape_recycle_epoch
         && plain_property_object(receiver) && !receiver.in_dict_mode(h)
         && ic_matches_absent_chain(ic, receiver.prototype);
 }
@@ -3798,7 +3813,7 @@ fn bool ic_fill_missing_read(ICEntry* ic, HObject* receiver, void* key, heap::He
     }
     if (links > 0 && !ic_reserve_chain(ic, h)) return false;
     ic.shape_id = receiver.shape_id;
-    ic.shape_gen = receiver.shape_generation(h);
+    ic.shape_gen = h.shape_recycle_epoch;
     ic.prop_idx = IC_PROP_MISSING;
     // Existing data-slot probes must refuse this non-slot entry. Read handlers
     // distinguish the marker before trying to invoke an actual accessor.
@@ -3809,7 +3824,6 @@ fn bool ic_fill_missing_read(ICEntry* ic, HObject* receiver, void* key, heap::He
         ic.chain.snapshot.protos[i] = protos[i];
         ic.chain.snapshot.shapes[i] = shapes[i];
     }
-    ic.absent_next_shape = h.shape_recycle_epoch;
     ic.key.set(h, (HString*)key);
     return true;
 }
@@ -3825,7 +3839,7 @@ fn bool HObject.append_cached_prop(&self, ICEntry* ic, TVal val, heap::Heap* h) 
     h.store_slot(self, slot, val);
     val.incref_if_heap();
     self.prop_count++;
-    self.shape_id = ic.absent_next_shape;
+    self.shape_id = ic.next_shape();
     return true;
 }
 
@@ -3855,10 +3869,9 @@ fn void ic_fill_declare(ICEntry* ic, HObject* bindings, void* key,
     ic.shape_gen = h.shape_recycle_epoch;
     ic.has_proto = false;
     ic.chain_len = 0;
-    ic.prop_idx = IC_PROP_ABSENT;
+    ic.prop_idx = IC_PROP_ABSENT_BIT | to_shape;
     ic.prop_flags = PROP_FLAGS_WE;
     ic.key.set(h, (HString*)key);
-    ic.absent_next_shape = to_shape;
 }
 
 fn bool ic_fill_absent_put(ICEntry* ic, HObject* receiver, void* key,
@@ -3891,10 +3904,9 @@ fn bool ic_fill_absent_put(ICEntry* ic, HObject* receiver, void* key,
         ic.chain.snapshot.protos[i] = protos[i];
         ic.chain.snapshot.shapes[i] = shapes[i];
     }
-    ic.prop_idx = IC_PROP_ABSENT;
+    ic.prop_idx = IC_PROP_ABSENT_BIT | next_shape_id;
     ic.prop_flags = PROP_FLAGS_WEC;
     ic.key.set(h, (HString*)key);
-    ic.absent_next_shape = next_shape_id;
     return true;
 }
 

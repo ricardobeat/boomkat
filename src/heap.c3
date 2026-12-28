@@ -2222,7 +2222,7 @@ fn void Heap.mark_object_shapes(&self, ulong* live) {
  * hold exactly the live objects. A native frame may hold a shape id in a raw
  * local, so the caller must also guarantee none is active. Freed ids are
  * retired, and bumping shape_recycle_epoch invalidates every cache that
- * recorded one, including a PUTPROP cache's absent_next_shape.
+ * recorded one, including the next shape a PUTPROP cache appends to.
  */
 fn void Heap.sweep_shapes(&self, bool force = false) {
     if (!force && self.trans_count < self.shape_sweep_at) return;

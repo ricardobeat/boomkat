@@ -1597,7 +1597,7 @@ fn TVal? dispatch_property(Dispatch* ds, Opcode op, TVal* ra, TVal* rb, TVal* rc
                         }
                         return (TVal){};
                     }
-                    if (wkey != null && ic.prop_idx != hobject::IC_PROP_ABSENT
+                    if (wkey != null && !ic.is_absent_put()
                         && ic.key.borrow() == wkey && ic.shape_id == hobj.shape_id && !ic.has_proto
                         && ic.shape_gen == hobj.shape_generation(ds.vm.heap)) {
                         if (!ic.prop_flags.is_accessor
