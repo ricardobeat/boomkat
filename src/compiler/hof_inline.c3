@@ -52,6 +52,18 @@ fn bool CompilerContext.hof_arrow_inlinable(&self, uint first, uint arrow, uint 
     return true;
 }
 
+// No closure sees an inlined arrow's parameter, so it lives in its register
+// alone, even when an outer binding of the same name is captured: published
+// to the environment, it would overwrite that binding there.
+fn void CompilerContext.keep_in_register(&self, ushort reg) {
+    if (self.scope_depth == 0) return;
+    ScopeEntry* e = &self.scope_stack[self.scope_depth - 1];
+    if (e.reg != reg) return;
+    e.is_captured = false;
+    e.is_tdz = false;
+    if (e.binding_id != 0) self.bindings[(sz)(e.binding_id - 1)].is_captured = false;
+}
+
 fn Val? CompilerContext.gen_hof_call(&self, uint n) {
     ast::Ast* tree = &ast::index_state.tree;
     uint callee = tree.lhs.data[n];
@@ -147,8 +159,8 @@ fn Val? CompilerContext.gen_hof_call(&self, uint n) {
     for (uint i = 0; i < tree.list_len(params); i++) {
         char[] pname = self.gen_name(tree.lhs.data[tree.list_item(params, i)]);
         ushort preg = self.declare_var(pname, LET);
+        self.keep_in_register(preg);
         self.emit_abc(Opcode.LDREG, (uint)preg, (uint)sources[i], 0);
-        self.emit_var_store(preg, self.add_string_constant(pname), true, false);
     }
     uint body = tree.field(rec, ast::FN_BODY);
     uint found = NO_PATCH;
