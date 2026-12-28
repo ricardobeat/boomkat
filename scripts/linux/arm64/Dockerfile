@@ -47,7 +47,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # c3c 0.8.5 built from source: the upstream release has no linux-arm64 asset
 # (only x86-64), and matching the host's 0.8.5 exactly is what makes results
 # here comparable to the macOS ones.
-ARG C3C_VERSION=0.8.5_1
+ARG C3C_VERSION=0.8.7
 RUN git clone --depth 1 --branch "v${C3C_VERSION}" https://github.com/c3lang/c3c.git /tmp/c3c \
     && cmake -S /tmp/c3c -B /tmp/c3c/build -G Ninja \
         -DCMAKE_BUILD_TYPE=Release \
