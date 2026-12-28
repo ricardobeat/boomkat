@@ -5,6 +5,11 @@ of commits since the previous release. Newest first.
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-28 · 4 commits
+
+- Fixed a compiler crash when allocating a class binding runs out of memory;
+  compilation now reports the allocation error without changing an outer binding
+
 ## [0.3.2] - 2026-12-28 · 206 commits
 
 - `BK_CONTEXT_HOST_GLOBAL` and `bk_set_global_class` let a context define its
