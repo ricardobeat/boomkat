@@ -2406,7 +2406,15 @@ fn void Heap.free_compiled_func(&self, bytecode::CompiledFunction* cf) {
         }
         self.free_func(self.heap_udata, cf.ic_entries);
     }
-    if (cf.var_ic_entries != null) { self.free_func(self.heap_udata, cf.var_ic_entries); }
+    if (cf.var_ic_entries != null) {
+        hobject::VarICEntry* entries = (hobject::VarICEntry*)cf.var_ic_entries;
+        for (uint vi = 0; vi < cf.var_ic_count; vi++) {
+            if (entries[vi].rearm != null) {
+                self.pool_free(entries[vi].rearm, hobject::VarICRearm::size);
+            }
+        }
+        self.free_func(self.heap_udata, cf.var_ic_entries);
+    }
     if (cf.regexp_cache != null) {
         for (uint ri = 0; ri < cf.regexp_cache_count; ri++) {
             if (cf.regexp_cache[ri] != null) { re_bindings::re_free(cf.regexp_cache[ri]); }

@@ -4139,14 +4139,31 @@ struct VarICEntry {
     // HObject.layout_moved advances the epoch whenever the slot moves or the
     // cached flags change. Null while unpopulated.
     PropValue* slot_ptr;
-    // The passed records, nearest first: the same record is trusted as the
-    // original fill trusts its chain, and a different one must have the shape.
-    void*[VAR_IC_REARM_MAX] passed_envs;
-    uint[VAR_IC_REARM_MAX] passed_shapes;
+    // The records a re-armable entry at rearm_depth > 0 passed. Most sites
+    // never need it, so it is allocated on first use and kept for later fills.
+    VarICRearm* rearm;
+}
+
+// The handlers index the entries by instruction address, so the size is kept a
+// power of two, which folds the scaling into the load's address.
+$assert void*::size != 8 || VarICEntry::size == 64 : "VarICEntry outgrew its scale";
+
+// The passed records, nearest first: the same record is trusted as the
+// original fill trusts its chain, and a different one must have the shape.
+struct VarICRearm {
+    void*[VAR_IC_REARM_MAX] envs;
+    uint[VAR_IC_REARM_MAX] shapes;
 }
 
 const char VAR_IC_NO_REARM = 0xFF;
 const uint VAR_IC_REARM_MAX = 4;
+
+// Allocation failure leaves the entry without re-arm state.
+fn bool var_ic_reserve_rearm(VarICEntry* vic, heap::Heap* h) {
+    if (vic.rearm != null) return true;
+    vic.rearm = (VarICRearm*)(h.pool_alloc(VarICRearm::size) ?? null);
+    return vic.rearm != null;
+}
 
 // The cached binding's slot. Valid only after the shape_id and recycle_epoch
 // checks, which keep prop_idx current.

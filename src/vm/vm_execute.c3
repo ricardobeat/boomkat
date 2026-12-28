@@ -2724,11 +2724,19 @@ fn void var_ic_note_rearm(hobject::VarICEntry* vic, EnvRecord* head, EnvRecord* 
     char depth = 0;
     for (EnvRecord* e = head; e != owner; e = e.parent) {
         if (e == null || depth >= hobject::VAR_IC_REARM_MAX || e.flags.is_with) return;
-        vic.passed_envs[depth] = (void*)e;
-        vic.passed_shapes[depth] = rearm_shape_ok(h, e.bindings) ? e.bindings.shape_id : heap::SHAPE_NONE;
         depth++;
     }
-    if (depth == 0 && (owner.flags.is_with || !rearm_shape_ok(h, owner.bindings))) return;
+    if (depth == 0) {
+        if (owner.flags.is_with || !rearm_shape_ok(h, owner.bindings)) return;
+    } else {
+        if (!hobject::var_ic_reserve_rearm(vic, h)) return;
+        EnvRecord* e = head;
+        for (char i = 0; i < depth; i++) {
+            vic.rearm.envs[i] = (void*)e;
+            vic.rearm.shapes[i] = rearm_shape_ok(h, e.bindings) ? e.bindings.shape_id : heap::SHAPE_NONE;
+            e = e.parent;
+        }
+    }
     vic.rearm_depth = depth;
 }
 
@@ -2749,8 +2757,8 @@ fn bool var_ic_rearm(hobject::VarICEntry* vic, EnvRecord* head, Heap* h) {
         EnvRecord* e = head;
         for (char i = 0; i < depth; i++) {
             if (e == null || e.flags.is_with || e.bindings == null) return false;
-            if ((void*)e != vic.passed_envs[i]
-                && (vic.passed_shapes[i] == heap::SHAPE_NONE || e.bindings.shape_id != vic.passed_shapes[i])) return false;
+            if ((void*)e != vic.rearm.envs[i]
+                && (vic.rearm.shapes[i] == heap::SHAPE_NONE || e.bindings.shape_id != vic.rearm.shapes[i])) return false;
             e = e.parent;
         }
         // A different owner is the same scope of another activation when it
@@ -2768,7 +2776,7 @@ fn bool var_ic_rearm(hobject::VarICEntry* vic, EnvRecord* head, Heap* h) {
         // chain's records can be swept and reused for unrelated scopes.
         e = head;
         for (char i = 0; i < depth; i++) {
-            vic.passed_envs[i] = (void*)e;
+            vic.rearm.envs[i] = (void*)e;
             e = e.parent;
         }
     }
