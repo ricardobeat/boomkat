@@ -5,6 +5,8 @@ of commits since the previous release. Newest first.
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-28 · 6 commits
+
 - Calls and returns dispatch without a stack frame: the threaded call gate
   charges the interrupt budget inline and leaves the poll to the switch, the
   way the backward-branch gate already did
