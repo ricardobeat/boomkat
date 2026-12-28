@@ -1265,10 +1265,29 @@ fn Instruction* th_subi(Instruction* pc, HandlerTable* handlers, TVal* regs, Col
 
 fn Instruction* th_incdec(Instruction* pc, HandlerTable* handlers, TVal* regs, ColdCtx* cold) {
     TVal* value = regs + pc.a;
-    if (!value.is_fastint()) return pc;
+    if (!value.is_fastint()) return th_incdec_number(pc, handlers, regs, cold);
     long next = value.get_fastint() + (pc.op == Opcode.DEC ? -1L : 1L);
-    if (!types::fits_fastint(next)) return pc;
+    if (!types::fits_fastint(next)) return th_incdec_number(pc, handlers, regs, cold);
     value.set_fastint(next);
+    return th_next(pc + 1, handlers, regs, cold);
+}
+
+// A double counter, and the integer that just left the fastint range, step the
+// same way. Out of line so the fastint path that loop counters take stays the
+// handler's entire body: folding this in cost navier-stokes 4% of its
+// instructions for 32M INCs that never reach here.
+fn Instruction* th_incdec_number(Instruction* pc, HandlerTable* handlers, TVal* regs,
+                                 ColdCtx* cold) @private @noinline {
+    TVal* value = regs + pc.a;
+    double step = pc.op == Opcode.DEC ? -1.0 : 1.0;
+    // Boolean, BigInt and anything needing ToNumeric stay with the switch.
+    if (value.is_fastint()) {
+        value.set_number((double)value.get_fastint() + step);
+    } else if (value.is_number()) {
+        value.set_number(value.get_number() + step);
+    } else {
+        return pc;
+    }
     return th_next(pc + 1, handlers, regs, cold);
 }
 

@@ -8,6 +8,8 @@ of commits since the previous release. Newest first.
 - Calls and returns dispatch without a stack frame: the threaded call gate
   charges the interrupt budget inline and leaves the poll to the switch, the
   way the backward-branch gate already did
+- `++` and `--` on a double, and on an integer leaving the fastint range, stay
+  in threaded dispatch instead of falling back to the switch
 
 ## [0.3.3] - 2026-12-28 · 4 commits
 
