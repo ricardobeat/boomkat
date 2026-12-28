@@ -235,7 +235,7 @@ fn int run_module_source(Heap* hp, Vm* v, char[] source, String path, bool stdin
     $endif
 }
 
-const String CLI_VERSION = "0.3.0";
+const String CLI_VERSION = "0.3.2";
 
 fn void print_usage() {
     $if features::JSX:
