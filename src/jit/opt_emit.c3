@@ -2056,6 +2056,8 @@ fn void OptCg.emit_store_elem(&self, uint i, OptNode* n) {
     self.array_slot(n.a, false, (n.cc & ELEM_IN_BOUNDS) != 0);
     a.call.add(sljit_emit_cmp(c, SLJIT_EQUAL, SLJIT_MEM | R0, 0, SLJIT_IMM, K_UNDEF));
     self.value_to(n.b, R2);
+    // The dense undefined sentinel marks a hole; the general store preserves element presence.
+    if (boxed) a.call.add(sljit_emit_cmp(c, SLJIT_EQUAL, R2, 0, SLJIT_IMM, K_UNDEF));
     Jumps counted;
     a.guard_old_value(&counted, boxed);
     if (boxed) {

@@ -138,7 +138,7 @@ fn bool jit_put_elem(Dispatch* ds, Instruction* next) {
     // named entry) or an empty one, whose first element put_prop stores densely.
     if (array.array_part() == null
         && (array.prop_count != 0 || !array.flags.extensible || !hobject::dense_index_ok(0, (uint)idx))) return false;
-    if (!array.dense_idx_present((uint)idx) && !array.index_store_unshadowed(h)) return false;
+    if (!array.dense_idx_present((uint)idx) && !array.dense_store_defines((uint)idx, h)) return false;
     ds.curr_pc = next;
     if (!array.set_array_idx((uint)idx, *value, h)) return false;
     if ((uint)idx >= *array.array_len_ptr()) {
